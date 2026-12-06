@@ -10,7 +10,9 @@
 # Every password here is a throwaway meant to be seen.
 #
 # Optional: BSECRET_IMAGE, BSECRET_HOST_IMAGE, DEVCHAIN_IMAGE and BORG_IMAGE
-# name the images (default: the published ones, tag latest).
+# name the images (default: tag latest). bsecret and borg are published;
+# bsecret-host and bsecret-devchain are not, so build them first
+# (QUICKSTART.md).
 
 name: bsecret-quickstart
 

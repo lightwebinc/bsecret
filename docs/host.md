@@ -301,7 +301,10 @@ labels the host module lists.
 
 The same module exists in Go, `module/` in this repository, written to
 bcommon's engine-neutral contract (`github.com/lightwebinc/bcommon/module`)
-for a Go overlay host that carries the adapter: `tm_bsecret_<crypt>` for
+for a Go overlay host that carries the adapter
+([overlay-engine](https://github.com/lightwebinc/overlay-engine) compiles it in and mounts it
+when `OVERLAY_MODULES` names `bsecret`):
+`tm_bsecret_<crypt>` for
 each crypt, `ls_bsecret` for all of them, the journal `bsecret-rows.jsonl`
 with the same lines, the terms route (bcommon's `termsroute`, the Go twin of
 the TypeScript host entry) with the same routes, codes, bodies, metrics and

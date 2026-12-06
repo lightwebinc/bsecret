@@ -223,7 +223,12 @@ func TestServeServesVerifiedValues(t *testing.T) {
 	if c, _, _ := d.do("POST", "/refresh", nil); c != http.StatusAccepted && c != http.StatusTooManyRequests {
 		t.Fatalf("refresh: %d", c)
 	}
-	d.until("the removal", func() bool { c, _, _ := d.do("GET", "/secrets/db/password", nil); return c == http.StatusConflict })
+	// Wait for the removal's own refusal: on a slow runner a walk may first
+	// refuse for another reason (for example "stale" while it catches up).
+	d.until("the removal", func() bool {
+		c, _, body := d.do("GET", "/secrets/db/password", nil)
+		return c == http.StatusConflict && strings.Contains(body, "exposed")
+	})
 	c, m, body = d.do("GET", "/secrets/db/password", nil)
 	if _, has := m["value"]; has || !strings.Contains(body, "exposed") || !strings.Contains(body, "unsettled") || standingOfBody(t, m)["vault"] != "behind" {
 		t.Fatalf("refused: %d %s", c, body)

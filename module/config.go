@@ -33,6 +33,7 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 
 	"github.com/lightwebinc/bcommon/guard"
+	"github.com/lightwebinc/bcommon/headers"
 	"github.com/lightwebinc/bcommon/termsroute"
 
 	"github.com/lightwebinc/bsecret/internal/secrec"
@@ -144,11 +145,6 @@ func rate(name, raw string, def float64) (float64, error) {
 	return f, nil
 }
 
-func isNativeSource(s string) bool {
-	u, err := url.Parse(s)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != ""
-}
-
 var keyRE = regexp.MustCompile(`^[0-9a-f]{66}$`)
 
 func keyHex(s string) bool {
@@ -235,19 +231,11 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 	if c.StateDir == "" || !filepath.IsAbs(c.StateDir) {
 		return nil, errors.New("BSECRET_STATE_DIR is required: an absolute directory kept for the host's life, where the outpoint rows live")
 	}
-	own := strings.TrimSpace(getenv("BSECRET_HEADERS_URL"))
-	host := strings.TrimSpace(getenv("OVERLAY_CHAIN_TRACKER_URL"))
-	switch {
-	case own != "":
-		if !isNativeSource(own) {
-			return nil, fmt.Errorf("BSECRET_HEADERS_URL: %q is not an http or https URL", own)
-		}
-		c.HeadersURL = own
-	case host != "" && isNativeSource(host):
-		c.HeadersURL = host
-	default:
-		return nil, errors.New("BSECRET_HEADERS_URL is required: a native header source (/v1/root/<height>, /v1/tip) that token and sweep proofs are checked against; OVERLAY_CHAIN_TRACKER_URL is not one")
+	src, err := headers.ModuleSource(getenv, "BSECRET_HEADERS_URL")
+	if err != nil {
+		return nil, err
 	}
+	c.HeadersURL = src
 	ints := []struct {
 		dst      *int
 		name     string

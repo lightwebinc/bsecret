@@ -11,6 +11,7 @@ import (
 // Classify).
 type Kind string
 
+// The kinds an output can claim; KindNone claims nothing.
 const (
 	KindNone    Kind = ""
 	KindSecret  Kind = "secret"

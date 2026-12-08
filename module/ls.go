@@ -1005,7 +1005,7 @@ func (s *Service) indexCarrier(crypt string, tx *transaction.Transaction, script
 			// Counted once: not again for a repeat the engine lets through,
 			// and not while restoring a row that already counts what it
 			// turned away.
-			if !s.recentTurned[c] && !(s.restoring && r.row.More > 0) {
+			if !s.recentTurned[c] && (!s.restoring || r.row.More <= 0) {
 				s.write(Line{K: "m", Op: op})
 				s.host.Metrics().Inc("bsecret_dropped_total", map[string]string{"why": "evidence"}, 1)
 			}

@@ -45,10 +45,10 @@ func AnyoneKey() []byte {
 func IsAnyone(k []byte) bool { return bytes.Equal(k, AnyoneKey()) }
 
 // checkReadable applies the grammar of the readable part of a crypt or hall
-// identifier: 1 to max bytes of lowercase ASCII letters and single
+// identifier: 1 to most bytes of lowercase ASCII letters and single
 // underscores, starting and ending with a letter.
-func checkReadable(s string, max int) bool {
-	if len(s) == 0 || len(s) > max {
+func checkReadable(s string, most int) bool {
+	if len(s) == 0 || len(s) > most {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
@@ -68,8 +68,8 @@ func checkReadable(s string, max int) bool {
 
 // checkSuffixed applies <name>_<suffix>: a readable part of at most maxName
 // bytes and a suffix of exactly SuffixLen lowercase ASCII letters.
-func checkSuffixed(s string, min, max, maxName int) bool {
-	if len(s) < min || len(s) > max {
+func checkSuffixed(s string, least, most, maxName int) bool {
+	if len(s) < least || len(s) > most {
 		return false
 	}
 	cut := len(s) - SuffixLen - 1

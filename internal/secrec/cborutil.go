@@ -10,8 +10,8 @@ import (
 // shared ones.
 type fields struct{ *record.Fields }
 
-func decodeRecord(b []byte, max int, last uint64, magic []byte) (*fields, error) {
-	f, err := record.Decode(b, max, last, magic)
+func decodeRecord(b []byte, limit int, last uint64, magic []byte) (*fields, error) {
+	f, err := record.Decode(b, limit, last, magic)
 	if err != nil {
 		return nil, err
 	}

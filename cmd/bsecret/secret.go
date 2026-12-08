@@ -191,9 +191,9 @@ func cmdPut(ctx context.Context, g *global, args []string) error {
 		if r.Created {
 			what = "created"
 		}
-		fmt.Fprintf(g.stdout, "secret  %s version %d label %s epoch %d: carrier %s (%s)\n", m.Name, m.Record.Version, m.Record.Label, m.Record.Epoch, m.Txid, what)
+		_, _ = fmt.Fprintf(g.stdout, "secret  %s version %d label %s epoch %d: carrier %s (%s)\n", m.Name, m.Record.Version, m.Record.Label, m.Record.Epoch, m.Txid, what)
 		if m.Stored != "" {
-			fmt.Fprintf(g.stdout, "stored  %s (%d bytes of ciphertext; serve it under %s)\n", m.Stored, m.Record.Length, secrec.Locator(m.Record.Hash))
+			_, _ = fmt.Fprintf(g.stdout, "stored  %s (%d bytes of ciphertext; serve it under %s)\n", m.Stored, m.Record.Length, secrec.Locator(m.Record.Hash))
 		}
 	}
 	if err != nil {
@@ -201,7 +201,7 @@ func cmdPut(ctx context.Context, g *global, args []string) error {
 	}
 	v := w.h.st.VaultByID(wr.Vault.ID)
 	if *hold {
-		fmt.Fprintf(g.stdout, "deferred: published and not listed; readers take it unanchored until `bsecret anchor`\n")
+		_, _ = fmt.Fprintf(g.stdout, "deferred: published and not listed; readers take it unanchored until `bsecret anchor`\n")
 		return nil
 	}
 	if err := g.printTip(v); err != nil {
@@ -211,7 +211,7 @@ func cmdPut(ctx context.Context, g *global, args []string) error {
 	// unlisted is retracted here (spec section 8.4).
 	swept, err := w.eng.SweepEnded(ctx, v, false, nil)
 	if swept > 0 {
-		fmt.Fprintf(g.stdout, "swept   %d version(s) published earlier and never listed\n", swept)
+		_, _ = fmt.Fprintf(g.stdout, "swept   %d version(s) published earlier and never listed\n", swept)
 	}
 	return werr(err)
 }
@@ -223,7 +223,7 @@ func (g *global) printTip(v *state.Vault) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(g.stdout, "token   seq %d %s mined at height %d: %d secret(s), %d stale, epoch %d\n", rec.Seq, last.Txid, last.Height, rec.Count, rec.Stale, rec.Epoch)
+	_, _ = fmt.Fprintf(g.stdout, "token   seq %d %s mined at height %d: %d secret(s), %d stale, epoch %d\n", rec.Seq, last.Txid, last.Height, rec.Count, rec.Stale, rec.Epoch)
 	return nil
 }
 
@@ -255,17 +255,17 @@ func cmdAnchor(ctx context.Context, g *global, args []string) error {
 		return werr(err)
 	}
 	if n == 0 {
-		fmt.Fprintln(g.stdout, "nothing to anchor: every version published is listed")
+		_, _ = fmt.Fprintln(g.stdout, "nothing to anchor: every version published is listed")
 		return nil
 	}
 	v := w.h.st.VaultByID(wr.Vault.ID)
-	fmt.Fprintf(g.stdout, "anchored %d secret(s)\n", n)
+	_, _ = fmt.Fprintf(g.stdout, "anchored %d secret(s)\n", n)
 	if err := g.printTip(v); err != nil {
 		return err
 	}
 	swept, err := w.eng.SweepEnded(ctx, v, false, nil)
 	if swept > 0 {
-		fmt.Fprintf(g.stdout, "swept   %d version(s) that came and went between two tokens\n", swept)
+		_, _ = fmt.Fprintf(g.stdout, "swept   %d version(s) that came and went between two tokens\n", swept)
 	}
 	return werr(err)
 }
@@ -306,7 +306,7 @@ func cmdRetire(ctx context.Context, g *global, args []string) error {
 	}
 	v := w.h.st.VaultByID(wr.Vault.ID)
 	for _, n := range pos {
-		fmt.Fprintf(g.stdout, "retired %s\n", n)
+		_, _ = fmt.Fprintf(g.stdout, "retired %s\n", n)
 	}
 	if err := g.printTip(v); err != nil {
 		return err
@@ -317,7 +317,7 @@ func cmdRetire(ctx context.Context, g *global, args []string) error {
 	}
 	swept, err := w.eng.SweepEnded(ctx, v, false, names)
 	if swept > 0 {
-		fmt.Fprintf(g.stdout, "swept   %d version(s): retracted at every honest host\n", swept)
+		_, _ = fmt.Fprintf(g.stdout, "swept   %d version(s): retracted at every honest host\n", swept)
 	}
 	return werr(err)
 }
@@ -455,12 +455,12 @@ func cmdGet(ctx context.Context, g *global, args []string) error {
 	}
 	car := rd.Car
 	head := o.chain.Head().Token.Vault
-	fmt.Fprintf(g.stderr, "vault   %s %s seq %d: %s\n", t.vaultHex(), field(head.Name), head.Seq, o.stand)
+	_, _ = fmt.Fprintf(g.stderr, "vault   %s %s seq %d: %s\n", t.vaultHex(), field(head.Name), head.Seq, o.stand)
 	word, fresh, lerr := g.freshness(ctx, o)
 	if lerr != nil {
 		return lerr
 	}
-	fmt.Fprintf(g.stderr, "latest  %s\n", word)
+	_, _ = fmt.Fprintf(g.stderr, "latest  %s\n", word)
 	rec := car.Carrier.Secret
 	state := "anchored"
 	switch {
@@ -478,7 +478,7 @@ func cmdGet(ctx context.Context, g *global, args []string) error {
 	default:
 		state += ", not known to be current"
 	}
-	fmt.Fprintf(g.stderr, "secret  %s version %d label %s epoch %d, read as %s: %s\n", field(rd.Payload.Name), rec.Version, field(rec.Label), rec.Epoch, who, state)
+	_, _ = fmt.Fprintf(g.stderr, "secret  %s version %d label %s epoch %d, read as %s: %s\n", field(rd.Payload.Name), rec.Version, field(rec.Label), rec.Epoch, who, state)
 	if later {
 		g.say("a later version exists that does not link to the listed one; the highest that links is read")
 	}
@@ -490,7 +490,7 @@ func cmdGet(ctx context.Context, g *global, args []string) error {
 		if p.NotAfter != 0 {
 			line += " not after " + time.Unix(int64(p.NotAfter), 0).UTC().Format(time.RFC3339) //nolint:gosec // bounded by the record
 		}
-		fmt.Fprintln(g.stderr, line)
+		_, _ = fmt.Fprintln(g.stderr, line)
 	}
 	if *strict {
 		switch {
@@ -782,7 +782,7 @@ func cmdList(ctx context.Context, g *global, args []string) error {
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].name < rows[j].name })
 	for _, r := range rows {
-		fmt.Fprintln(g.stdout, r.line)
+		_, _ = fmt.Fprintln(g.stdout, r.line)
 	}
 	g.say("vault %s seq %d: %d secret(s); %s", vread.Short(t.vaultHex()), o.chain.Head().Seq(), len(o.chain.Set()), o.stand)
 	if !matched && len(o.chain.Set()) > 0 {

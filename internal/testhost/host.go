@@ -286,7 +286,7 @@ func (h *Host) submit(w http.ResponseWriter, r *http.Request) {
 	h.Submits++
 	crypt, isCrypt := strings.CutPrefix(topic, secrec.TopicPrefix)
 	hall, isHall := strings.CutPrefix(topic, borgrec.TopicPrefix)
-	if !(isCrypt && h.crypts[crypt]) && !(isHall && h.halls[hall]) {
+	if (!isCrypt || !h.crypts[crypt]) && (!isHall || !h.halls[hall]) {
 		writeError(w, http.StatusBadRequest, "topic not carried")
 		return
 	}

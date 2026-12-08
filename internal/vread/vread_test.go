@@ -151,7 +151,7 @@ func TestTrailPages(t *testing.T) {
 	// such page: a page asked after a seq holds only tokens above it.
 	asked := 0
 	var re *Refusal
-	padded := func(q Query) ([]lookup.Output, error) {
+	padded := func(_ Query) ([]lookup.Output, error) {
 		asked++
 		var outs []lookup.Output
 		for s := 0; s < 63; s++ {

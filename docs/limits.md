@@ -185,6 +185,9 @@ Stated in the [user guide](user-guide.md#who-sees-what) and in
 | Anyone who can ask the crypt's hosts or follows its topic | the same as a host. For a private crypt, only its organizations and their groups' members can ask | user guide, "Who sees what" |
 | A host asked a priced question | the asker, authenticated under BRC-104. A free question is answered without authentication | spec section 10.3 |
 | A third party asked whether a token is unspent | which vaults the reader or writer uses, and when | spec section 18 item 19 |
+| Anyone who knows an owner's identity key | which vault tokens, funding trees and sweeps are that owner's: the locks are keys anyone derives from the identity key alone | spec section 12 |
+| The header source, the chain view and the broadcaster (public services by default, each replaceable by one you run) | the caller's network address; the block heights whose roots it checks; the transactions it asks about and the ones it sends to be mined | [configuration.md](configuration.md#chain-views) |
+| A name's domain | nothing: `bsecret` addresses keys and resolves no name | |
 | The members of an epoch, and the owner | the name, value, media type and claims of every version keyed under that epoch. A removed member keeps every version keyed under an epoch it held | user guide, "Who sees what"; spec section 18 item 1 |
 | Nobody else | a name, a value or a content key. An identifier is a hash anyone who knows the vault can recompute from a guessed name | user guide, "Who sees what" |
 

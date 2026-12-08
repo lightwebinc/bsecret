@@ -5,13 +5,15 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.8.0 - 2026-12-08
+
 ### Changed
 
 - A refusal is bcommon's `module.Refused` (bcommon v0.42.0, was v0.40.0). overlay-engine
   answers a final one `400`, and catch-up does not ask for it again; `unmined` is
   "not yet", which an engine that reads deferrals answers `503` and asks for
   again. Before, every refusal was answered `500`.
-- borg v0.9.0 (was v0.8.1).
+- borg v0.10.0 (was v0.8.1).
 - Documentation: the host pages lead with the Go module on overlay-engine,
   mounted when `OVERLAY_MODULES` names `bsecret`; the quickstart says which
   images are published and which are built locally.

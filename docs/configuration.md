@@ -59,7 +59,7 @@ services and no defaults.
 | `hall` | none | the borg hall a new vault's group lives in (`vault create`); a vault names its own afterwards |
 | `hall_hosts` | `hosts` | the overlay hosts asked about the group's hall, comma separated, at most 16 |
 | `header_token` | none | a bearer token sent to the header source (block-headers-service requires one unless its operator turned authentication off) |
-| `header_url` | `woc:<network>` on `main` and `test`; none on `regtest` | the header source every proof is checked against ([header sources](#header-sources)): `woc:main`, `woc:test`, `bhs:URL`, `arcade:URL`, `chaintracks:URL`, or an overlay bridge's base URL |
+| `header_url` | `woc:<network>` on `main` and `test`; none on `regtest` | the header source every proof is checked against ([header sources](#header-sources)): `woc:main`, `woc:test`, `bhs:URL`, `arcade:URL`, `chaintracks:URL`, `wallet:URL`, or an overlay bridge's base URL |
 | `home` | `~/.bsecret` | the identity's home |
 | `hosts` | none | the crypt's overlay hosts, comma separated, at most 16: every host a reader asks and compares; in mode `unicast` every host a publisher submits to; in mode `plane` the hosts every mined object is also sent to directly |
 | `lookup_auth` | `off` | `on` asks every question of the crypt's hosts over BRC-104 as this home's identity, at each host's base URL: what a private crypt's hosts require ([host.md](host.md#keeping-a-crypt-private)). Needs a home; a question is never paid for this way |
@@ -159,6 +159,7 @@ borg home made around the same identity is not bsecret's.
 | `bhs:https://host:8080` | a [block-headers-service](https://github.com/bsv-blockchain/block-headers-service) you run, checked the same way; `header_token` is its bearer token |
 | `arcade:https://host` | the header server an [arcade](https://github.com/bsv-blockchain/arcade) installation embeds, checked the same way |
 | `chaintracks:https://host/v2` | a chaintracks v2 service, public or your own, checked the same way |
+| `wallet:http://127.0.0.1:3321` | a BRC-100 wallet's HTTP interface: the headers the wallet itself follows, so every program that uses the wallet checks proofs against the same ones; checked the same way |
 | `https://host:port` | an overlay bridge's header read API (`GET /v1/tip`, `GET /v1/root/<height>`). It serves roots, not headers, so run it yourself |
 
 ```console

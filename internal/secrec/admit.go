@@ -191,12 +191,12 @@ func Admit(ctx context.Context, beef []byte, held []int, h Host) (*Admission, er
 		if !IsMined(ctx, tx, h.Headers) {
 			return nil, ErrUnmined
 		}
-		max := h.MaxSweepInputs
-		if max == 0 {
-			max = DefaultMaxSweepInputs
+		limit := h.MaxSweepInputs
+		if limit == 0 {
+			limit = DefaultMaxSweepInputs
 		}
-		if len(tx.Inputs) > max {
-			return nil, fmt.Errorf("%w: a sweep of %d inputs, host bound %d", ErrTooLarge, len(tx.Inputs), max)
+		if len(tx.Inputs) > limit {
+			return nil, fmt.Errorf("%w: a sweep of %d inputs, host bound %d", ErrTooLarge, len(tx.Inputs), limit)
 		}
 		a.Kind, a.Outputs = TxSweep, []int{0}
 		for _, in := range tx.Inputs {

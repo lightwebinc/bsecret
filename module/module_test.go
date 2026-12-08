@@ -830,7 +830,7 @@ func snapshot(t *testing.T, r *rig, questions []map[string]string, carriers, tok
 	}
 	for _, tx := range tokens {
 		st, _ := r.ls.TokenStatus(tx)
-		sb.WriteString(fmt.Sprintf("%s %v\n", st, r.ls.Rooted(tx)))
+		fmt.Fprintf(&sb, "%s %v\n", st, r.ls.Rooted(tx))
 	}
 	return sb.String()
 }

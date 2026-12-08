@@ -415,7 +415,7 @@ func (g *global) lookupAuth() (func(ctx context.Context, url string, body []byte
 		if err != nil {
 			return 0, nil, err
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		b, err := io.ReadAll(io.LimitReader(resp.Body, limits.MaxAnswer+1))
 		return resp.StatusCode, b, err
 	}, nil
@@ -650,7 +650,7 @@ func (g *global) tallies(eng *engine.Engine) {
 		if t.Missed > 0 {
 			line += ": " + strings.Join(t.MissedWhat, ", ")
 		}
-		fmt.Fprintln(g.stdout, line)
+		_, _ = fmt.Fprintln(g.stdout, line)
 	}
 }
 
@@ -720,7 +720,7 @@ func cmdInit(_ context.Context, g *global, args []string) error {
 		if err := adoptIdentity(g.cfg.Home, *from); err != nil {
 			return err
 		}
-		fmt.Fprintln(g.stdout, "created", g.cfg.Home, "around the identity in", *from)
+		_, _ = fmt.Fprintln(g.stdout, "created", g.cfg.Home, "around the identity in", *from)
 	}
 	// The lock is taken before the wallet is made or opened: a home that
 	// exists may be in use.
@@ -753,7 +753,7 @@ func cmdInit(_ context.Context, g *global, args []string) error {
 	} else if err != nil {
 		return err
 	} else {
-		fmt.Fprintln(g.stdout, "created", g.cfg.Home)
+		_, _ = fmt.Fprintln(g.stdout, "created", g.cfg.Home)
 	}
 	if err := os.Chmod(g.cfg.Home, 0o700); err != nil {
 		return err
@@ -762,7 +762,7 @@ func cmdInit(_ context.Context, g *global, args []string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(g.stdout, "identity     %s\nfund address %s (%s)\n", e.Signer().IdentityHex(), addr, g.cfg.Network)
+	_, _ = fmt.Fprintf(g.stdout, "identity     %s\nfund address %s (%s)\n", e.Signer().IdentityHex(), addr, g.cfg.Network)
 	return nil
 }
 
@@ -792,7 +792,7 @@ func (g *global) initWallet() error {
 		if err := writeFileAtomic(path, append(b, '\n')); err != nil {
 			return err
 		}
-		fmt.Fprintln(g.stdout, "created", g.cfg.Home, "around the identity key of the wallet at", strings.TrimPrefix(g.cfg.Wallet, "wire:"))
+		_, _ = fmt.Fprintln(g.stdout, "created", g.cfg.Home, "around the identity key of the wallet at", strings.TrimPrefix(g.cfg.Wallet, "wire:"))
 	}
 	e, err := g.openWallet()
 	if err != nil {
@@ -808,7 +808,7 @@ func (g *global) initWallet() error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(g.stdout, "identity     %s\nfund address %s (%s)\n", e.Signer().IdentityHex(), addr, g.cfg.Network)
+	_, _ = fmt.Fprintf(g.stdout, "identity     %s\nfund address %s (%s)\n", e.Signer().IdentityHex(), addr, g.cfg.Network)
 	return nil
 }
 
@@ -917,7 +917,7 @@ func cmdFund(ctx context.Context, g *global, args []string) error {
 	if err != nil {
 		return fmt.Errorf("node tip: %w", err)
 	}
-	fmt.Fprintf(g.stdout, "pool before: %d output(s), %d sat; node tip %d; fund address %s\n", e.Pool.Count(), e.Pool.Balance(), tip.Height, addr)
+	_, _ = fmt.Fprintf(g.stdout, "pool before: %d output(s), %d sat; node tip %d; fund address %s\n", e.Pool.Count(), e.Pool.Balance(), tip.Height, addr)
 	var added int
 	if *rescan {
 		from := uint32(0)
@@ -935,7 +935,7 @@ func cmdFund(ctx context.Context, g *global, args []string) error {
 	if t2, err := asset.BestHeader(ctx); err == nil {
 		h = t2.Height
 	}
-	fmt.Fprintf(g.stdout, "pool after:  %d output(s), %d sat (+%d); immature %d; node tip %d\n",
+	_, _ = fmt.Fprintf(g.stdout, "pool after:  %d output(s), %d sat (+%d); immature %d; node tip %d\n",
 		e.Pool.Count(), e.Pool.Balance(), added, len(e.Pool.Immature(h)), h)
 	return nil
 }
@@ -951,7 +951,7 @@ func (g *global) readBEEF(path string) ([]byte, error) {
 		if err != nil {
 			return nil, usage("-beef %s: %v", path, err)
 		}
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		r = f
 	}
 	b, err := io.ReadAll(io.LimitReader(r, 2*int64(guard.DefaultBound)+2))
@@ -1031,10 +1031,10 @@ func (g *global) importPayment(ctx context.Context, txid, beefPath string, refus
 		if _, err := e.Pool.Prove(im.Txid, im.Outputs[0].Bump, im.Height); err != nil {
 			return err
 		}
-		fmt.Fprintf(g.stdout, "imported %d of %d output(s) paying %s, %d sat, mined at height %d; pool %d output(s), %d sat\n",
+		_, _ = fmt.Fprintf(g.stdout, "imported %d of %d output(s) paying %s, %d sat, mined at height %d; pool %d output(s), %d sat\n",
 			added, len(im.Outputs), addr, im.Sats, im.Height, e.Pool.Count(), e.Pool.Balance())
 	} else {
-		fmt.Fprintf(g.stdout, "imported %d of %d output(s) paying %s, %d sat, from %s, not mined yet: held back until it mines; pool %d output(s), %d sat\n",
+		_, _ = fmt.Fprintf(g.stdout, "imported %d of %d output(s) paying %s, %d sat, from %s, not mined yet: held back until it mines; pool %d output(s), %d sat\n",
 			added, len(im.Outputs), addr, im.Sats, im.Txid, e.Pool.Count(), e.Pool.Balance())
 		g.broadcastImport(ctx, im)
 	}
@@ -1102,7 +1102,7 @@ func cmdCrypt(_ context.Context, g *global, args []string) error {
 				return err
 			}
 		}
-		fmt.Fprintf(g.stdout, "crypt %s\ntopic %s\nhost  BSECRET_CRYPTS=%s\n", crypt, secrec.Topic(crypt), crypt)
+		_, _ = fmt.Fprintf(g.stdout, "crypt %s\ntopic %s\nhost  BSECRET_CRYPTS=%s\n", crypt, secrec.Topic(crypt), crypt)
 		return nil
 	case len(pos) == 1 && pos[0] == "list":
 		st := g.peekState()
@@ -1110,7 +1110,7 @@ func cmdCrypt(_ context.Context, g *global, args []string) error {
 			return usage("no home at %s (run `bsecret init`)", g.cfg.Home)
 		}
 		for _, c := range st.Crypts {
-			fmt.Fprintln(g.stdout, c)
+			_, _ = fmt.Fprintln(g.stdout, c)
 		}
 		return nil
 	}

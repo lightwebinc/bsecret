@@ -516,7 +516,9 @@ func TestPaidAuditHistoryAndThePayee(t *testing.T) {
 	}
 	// One token written late, under the old epoch, would be refused by the
 	// tooling; the acknowledgement comes two blocks after the removal.
-	h.chain.Generate(2, "")
+	if _, err := h.chain.Generate(2, "1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"); err != nil {
+		t.Fatal(err)
+	}
 	h.must("org", "rotate", "-same", "db/password", "-retire", "api/token", "-keep")
 	h.startPaid("payee", map[string]uint64{"history": 5, "history-after": 5, "audit": 20, "audit-after": 20})
 	r := h.must("auditor", "terms")
@@ -578,7 +580,9 @@ func TestAuditOfAVaultThatDoesNotAcknowledge(t *testing.T) {
 	if err := h.borg.Remove(h.group, h.keys["bob"]); err != nil {
 		t.Fatal(err)
 	}
-	h.chain.Generate(3, "")
+	if _, err := h.chain.Generate(3, "1BgGZ9tcN4rm9KBzDn7KprQz87SZ26SAMH"); err != nil {
+		t.Fatal(err)
+	}
 	r := h.must("alice", "audit")
 	if !strings.Contains(r.stdout, "NEVER ACKNOWLEDGED in this trail") || !strings.Contains(r.stdout, "window  epoch 1: OPEN") ||
 		!strings.Contains(r.stdout, "1 secret(s) still listed under an earlier epoch") || !strings.Contains(r.stdout, "audit   OK") {

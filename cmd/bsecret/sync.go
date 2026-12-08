@@ -41,19 +41,19 @@ func cmdSync(ctx context.Context, g *global, args []string) error {
 	defer w.close(ctx, g)
 	rep, err := w.eng.Sync(ctx, g.cfg.Crypt)
 	if rep != nil {
-		fmt.Fprintf(g.stdout, "synced  %d vault(s) (%d new), %d token(s), %d version(s) read, %d name(s) opened, %d funding tree(s) recorded\n",
+		_, _ = fmt.Fprintf(g.stdout, "synced  %d vault(s) (%d new), %d token(s), %d version(s) read, %d name(s) opened, %d funding tree(s) recorded\n",
 			rep.Vaults, rep.NewVaults, rep.Tokens, rep.Versions, rep.Named, rep.Trees)
 		if rep.Unlisted > 0 {
-			fmt.Fprintf(g.stdout, "unlisted %d version(s) published and not yet listed: the next version of each follows it\n", rep.Unlisted)
+			_, _ = fmt.Fprintf(g.stdout, "unlisted %d version(s) published and not yet listed: the next version of each follows it\n", rep.Unlisted)
 		}
 		for _, b := range rep.Broken {
-			fmt.Fprintf(g.stdout, "broken  %s: nothing is built on it\n", b)
+			_, _ = fmt.Fprintf(g.stdout, "broken  %s: nothing is built on it\n", b)
 		}
 		for _, a := range rep.Ahead {
-			fmt.Fprintf(g.stdout, "ahead   %s: this home holds its chain further than any host answered; its own tokens are kept\n", a)
+			_, _ = fmt.Fprintf(g.stdout, "ahead   %s: this home holds its chain further than any host answered; its own tokens are kept\n", a)
 		}
 		for _, u := range rep.Unreadable {
-			fmt.Fprintf(g.stdout, "unnamed id:%s: no host answers its carrier, so its name is not known here; it can be retired\n", u)
+			_, _ = fmt.Fprintf(g.stdout, "unnamed id:%s: no host answers its carrier, so its name is not known here; it can be retired\n", u)
 		}
 	}
 	return err
@@ -99,7 +99,7 @@ func cmdDue(ctx context.Context, g *global, args []string) error {
 	due := 0
 	latest := o.group.Current()
 	head := o.chain.Head().Token.Vault
-	fmt.Fprintf(g.stdout, "vault   %s %s seq %d: %s\n", t.vaultHex(), field(head.Name), head.Seq, o.stand)
+	_, _ = fmt.Fprintf(g.stdout, "vault   %s %s seq %d: %s\n", t.vaultHex(), field(head.Name), head.Seq, o.stand)
 	if o.stand.Ahead || o.chain.Broken() != "" {
 		return refused("the vault is not usable as its owner left it")
 	}
@@ -122,13 +122,13 @@ func cmdDue(ctx context.Context, g *global, args []string) error {
 		if latest.Removed {
 			what = "a removal"
 		}
-		fmt.Fprintf(g.stdout, "due     the group began epoch %d at height %d (%s) and the vault still acknowledges epoch %d: every value it holds is open to whoever held an earlier epoch's key (bsecret rotate)\n",
+		_, _ = fmt.Fprintf(g.stdout, "due     the group began epoch %d at height %d (%s) and the vault still acknowledges epoch %d: every value it holds is open to whoever held an earlier epoch's key (bsecret rotate)\n",
 			latest.Epoch, latest.Height, what, head.Epoch)
 	}
 	for _, c := range o.chain.Set() {
 		if c.Epoch < latest.Epoch {
 			due++
-			fmt.Fprintf(g.stdout, "due     %s version %d is keyed under epoch %d: re-key or retire it (bsecret rotate)\n", name(c), c.Version, c.Epoch)
+			_, _ = fmt.Fprintf(g.stdout, "due     %s version %d is keyed under epoch %d: re-key or retire it (bsecret rotate)\n", name(c), c.Version, c.Epoch)
 		}
 	}
 	now := time.Now()
@@ -142,7 +142,7 @@ func cmdDue(ctx context.Context, g *global, args []string) error {
 				at := time.Unix(int64(x.Created), 0).Add(time.Duration(x.RotateEvery) * time.Second) //nolint:gosec // bounded by the record
 				if !now.Before(at) {
 					due++
-					fmt.Fprintf(g.stdout, "due     %s version %d: its rotate-every of %s elapsed %s ago (bsecret put %s)\n", x.Name, x.Version,
+					_, _ = fmt.Fprintf(g.stdout, "due     %s version %d: its rotate-every of %s elapsed %s ago (bsecret put %s)\n", x.Name, x.Version,
 						time.Duration(x.RotateEvery)*time.Second, now.Sub(at).Round(time.Minute), x.Name)
 				}
 			}
@@ -151,9 +151,9 @@ func cmdDue(ctx context.Context, g *global, args []string) error {
 				switch {
 				case !now.Before(at):
 					due++
-					fmt.Fprintf(g.stdout, "due     %s version %d: its value stopped being usable %s\n", x.Name, x.Version, at.UTC().Format(time.RFC3339))
+					_, _ = fmt.Fprintf(g.stdout, "due     %s version %d: its value stopped being usable %s\n", x.Name, x.Version, at.UTC().Format(time.RFC3339))
 				case at.Sub(now) <= *within:
-					fmt.Fprintf(g.stdout, "soon    %s version %d: its value stops being usable %s\n", x.Name, x.Version, at.UTC().Format(time.RFC3339))
+					_, _ = fmt.Fprintf(g.stdout, "soon    %s version %d: its value stops being usable %s\n", x.Name, x.Version, at.UTC().Format(time.RFC3339))
 				}
 			}
 		}
@@ -161,6 +161,6 @@ func cmdDue(ctx context.Context, g *global, args []string) error {
 	if due > 0 {
 		return incomplete("%d thing(s) due", due)
 	}
-	fmt.Fprintln(g.stdout, "nothing is due")
+	_, _ = fmt.Fprintln(g.stdout, "nothing is due")
 	return o.problem
 }

@@ -559,7 +559,7 @@ func FetchTerms(ctx context.Context, hc *http.Client, base string) (*Terms, erro
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if err != nil {
 		return nil, err

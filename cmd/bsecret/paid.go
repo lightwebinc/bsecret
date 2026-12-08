@@ -183,7 +183,7 @@ func (g *global) askWithin(ctx context.Context, h *home, hc chaintracker.ChainTr
 	var ans []byte
 	status, paid, payee := 0, "", ""
 	if ferr == nil {
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		status, paid, payee = resp.StatusCode, resp.Header.Get("x-bsv-payment-satoshis-paid"), resp.Header.Get("x-bsv-auth-identity-key")
 		ans, ferr = io.ReadAll(io.LimitReader(resp.Body, limits.MaxAnswer+1))
 		if ferr == nil && len(ans) > limits.MaxAnswer {
@@ -195,7 +195,7 @@ func (g *global) askWithin(ctx context.Context, h *home, hc chaintracker.ChainTr
 	case once.tx == nil:
 		// No payment was made: there is nothing to keep.
 	case answered && paid != "":
-		fmt.Fprintf(g.paidTo(), "paid %s sat to %s in %s for %s, broadcast by the host for its payee to settle\n", termsafe.Abbrev(paid),
+		_, _ = fmt.Fprintf(g.paidTo(), "paid %s sat to %s in %s for %s, broadcast by the host for its payee to settle\n", termsafe.Abbrev(paid),
 			termsafe.Abbrev(payee), once.tx.TxID(), qq.Class.Name)
 		g.broadcastPayment(ctx, p, once.tx)
 	default:
@@ -253,7 +253,7 @@ func (o *oncePurse) CreateAction(ctx context.Context, args wallet.CreateActionAr
 	if err != nil {
 		return nil, err
 	}
-	tx := o.Purse.Settle()
+	tx := o.Settle()
 	if tx == nil {
 		return nil, errors.New("the wallet made no payment")
 	}
@@ -347,22 +347,22 @@ func cmdTerms(ctx context.Context, g *global, args []string) error {
 	}
 	t, err := vread.FetchTerms(ctx, termsClient(g.cfg.Timeout), base)
 	if errors.Is(err, vread.ErrNoTerms) {
-		fmt.Fprintf(g.stdout, "%s serves no terms document: it charges for nothing\n", base)
+		_, _ = fmt.Fprintf(g.stdout, "%s serves no terms document: it charges for nothing\n", base)
 		return nil
 	}
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(g.stdout, "service %s, terms %d\n", field(t.Service), t.Terms)
+	_, _ = fmt.Fprintf(g.stdout, "service %s, terms %d\n", field(t.Service), t.Terms)
 	for _, c := range t.Classes {
 		cls := slices.IndexFunc(secrec.Classes, func(x secrec.Class) bool { return x.Name == c.Class })
 		switch {
 		case cls < 0:
 			continue
 		case secrec.Classes[cls].Free:
-			fmt.Fprintf(g.stdout, "%-14s FREE CLASS WITH A PRICE (%d sat): outside the specification; never paid\n", c.Class, c.Satoshis)
+			_, _ = fmt.Fprintf(g.stdout, "%-14s FREE CLASS WITH A PRICE (%d sat): outside the specification; never paid\n", c.Class, c.Satoshis)
 		default:
-			fmt.Fprintf(g.stdout, "%-14s %d sat a question\n", c.Class, c.Satoshis)
+			_, _ = fmt.Fprintf(g.stdout, "%-14s %d sat a question\n", c.Class, c.Satoshis)
 		}
 	}
 	return nil
@@ -440,7 +440,7 @@ func cmdHistory(ctx context.Context, g *global, args []string) error {
 				listed = fmt.Sprintf("listed at seq %d, height %d", tok.Seq(), tok.Height)
 			}
 		}
-		fmt.Fprintf(g.stdout, "version %d  %s  epoch %d  label %s  %d bytes: %s\n", rec.Version, car.Txid, rec.Epoch, rec.Label, rec.Length, listed)
+		_, _ = fmt.Fprintf(g.stdout, "version %d  %s  epoch %d  label %s  %d bytes: %s\n", rec.Version, car.Txid, rec.Epoch, rec.Label, rec.Length, listed)
 	}
 	g.say("%d carrier(s) of %s held by %s", len(outs), pos[0], base)
 	if bad != nil {

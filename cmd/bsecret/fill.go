@@ -73,7 +73,7 @@ func cmdFill(ctx context.Context, g *global, args []string) error {
 	}
 	f.chain(ctx, cv)
 	f.set(ctx, cv)
-	fmt.Fprintf(g.stdout, "filled  %d object(s) at %d host(s)\n", f.filled, len(f.hostsFilled))
+	_, _ = fmt.Fprintf(g.stdout, "filled  %d object(s) at %d host(s)\n", f.filled, len(f.hostsFilled))
 	if f.problem {
 		return incomplete("a host could not be asked, or a fill was not confirmed")
 	}
@@ -96,7 +96,7 @@ func (f *filler) send(ctx context.Context, host, what, txid string, beef []byte,
 	}
 	f.hostsFilled[host] = true
 	f.filled++
-	fmt.Fprintf(f.g.stdout, "filled  %s at %s\n", what, host)
+	_, _ = fmt.Fprintf(f.g.stdout, "filled  %s at %s\n", what, host)
 	return true
 }
 

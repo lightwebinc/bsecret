@@ -223,7 +223,7 @@ func cmdAudit(ctx context.Context, g *global, args []string) error {
 		began[e.Epoch] = e.Height
 	}
 	for _, ev := range cv.Trail() {
-		if ev.Kind != "rekey" && !(ev.Kind == "retire" && ev.FromEpoch < ev.Epoch) {
+		if ev.Kind != "rekey" && (ev.Kind != "retire" || ev.FromEpoch >= ev.Epoch) {
 			continue
 		}
 		h := cv.Tokens[ev.Seq].Height
@@ -249,7 +249,7 @@ func cmdAudit(ctx context.Context, g *global, args []string) error {
 	}
 	if *asJSON {
 		b, _ := json.MarshalIndent(out, "", "  ")
-		fmt.Fprintln(g.stdout, string(jsonSafe(b)))
+		_, _ = fmt.Fprintln(g.stdout, string(jsonSafe(b)))
 	} else {
 		g.printAudit(&out)
 	}
@@ -279,9 +279,9 @@ func auditTokens(toks []*vread.Tok, statuses []string) []auditToken {
 
 func (g *global) printAudit(r *auditReport) {
 	o := g.stdout
-	fmt.Fprintf(o, "vault   %s %s\nowner   %s\ncrypt   %s\ngroup   %s in hall %s\nanchor  %s\n", r.Vault, field(r.Name), r.Owner, r.Crypt, r.Group, r.Hall, r.Anchor)
+	_, _ = fmt.Fprintf(o, "vault   %s %s\nowner   %s\ncrypt   %s\ngroup   %s in hall %s\nanchor  %s\n", r.Vault, field(r.Name), r.Owner, r.Crypt, r.Group, r.Hall, r.Anchor)
 	for _, t := range r.Tokens {
-		fmt.Fprintf(o, "token   seq %d %s height %d epoch %d +%d ~%d -%d: %d secret(s), %d stale: %s\n", t.Seq, t.Txid, t.Height, t.Epoch, t.Create, t.Update, t.Retire, t.Count, t.Stale, t.Status)
+		_, _ = fmt.Fprintf(o, "token   seq %d %s height %d epoch %d +%d ~%d -%d: %d secret(s), %d stale: %s\n", t.Seq, t.Txid, t.Height, t.Epoch, t.Create, t.Update, t.Retire, t.Count, t.Stale, t.Status)
 	}
 	for _, w := range r.Windows {
 		why := "a rotation, nobody removed"
@@ -289,8 +289,8 @@ func (g *global) printAudit(r *auditReport) {
 			why = "a member removed"
 		}
 		line := fmt.Sprintf("epoch   %d began at height %d (%s)", w.Epoch, w.Began, why)
-		switch {
-		case w.Acknowledged == 0:
+		switch w.Acknowledged {
+		case 0:
 			line += fmt.Sprintf(": NEVER ACKNOWLEDGED in this trail; %d token(s) written after it under an earlier epoch", w.Late)
 		default:
 			line += fmt.Sprintf(": acknowledged at height %d", w.Acknowledged)
@@ -301,11 +301,11 @@ func (g *global) printAudit(r *auditReport) {
 				line += fmt.Sprintf(", settled at height %d", w.Settled)
 			}
 		}
-		fmt.Fprintln(o, line)
+		_, _ = fmt.Fprintln(o, line)
 		if w.Open {
-			fmt.Fprintf(o, "window  epoch %d: OPEN, %d block(s) so far: %d secret(s) still listed under an earlier epoch at the end of the trail\n", w.Epoch, w.Exposure, w.Stale)
+			_, _ = fmt.Fprintf(o, "window  epoch %d: OPEN, %d block(s) so far: %d secret(s) still listed under an earlier epoch at the end of the trail\n", w.Epoch, w.Exposure, w.Stale)
 		} else {
-			fmt.Fprintf(o, "window  epoch %d: %d block(s) from the block that began it to the token after which nothing was listed under an earlier epoch\n", w.Epoch, w.Exposure)
+			_, _ = fmt.Fprintf(o, "window  epoch %d: %d block(s) from the block that began it to the token after which nothing was listed under an earlier epoch\n", w.Epoch, w.Exposure)
 		}
 	}
 	for _, e := range r.Events {
@@ -313,19 +313,19 @@ func (g *global) printAudit(r *auditReport) {
 		if e.Kind == "retire" {
 			what = "retired"
 		}
-		fmt.Fprintf(o, "secret  %s %s at seq %d, height %d: listed under epoch %d until then, %d block(s) exposed\n", e.Secret, what, e.Seq, e.Height, e.FromEpoch, e.Exposure)
+		_, _ = fmt.Fprintf(o, "secret  %s %s at seq %d, height %d: listed under epoch %d until then, %d block(s) exposed\n", e.Secret, what, e.Seq, e.Height, e.FromEpoch, e.Exposure)
 	}
 	for _, f := range r.Findings {
-		fmt.Fprintf(o, "finding seq %d: %s %s\n", f.Seq, f.Problem, termsafe.Text(f.Detail))
+		_, _ = fmt.Fprintf(o, "finding seq %d: %s %s\n", f.Seq, f.Problem, termsafe.Text(f.Detail))
 	}
 	for _, f := range r.Forks {
-		fmt.Fprintf(o, "fork    %s verifies and does not continue the chain; it is not part of the trail\n", f)
+		_, _ = fmt.Fprintf(o, "fork    %s verifies and does not continue the chain; it is not part of the trail\n", f)
 	}
-	fmt.Fprintf(o, "ends    seq %d %s height %d: the audit covers nothing after it; %s\n", r.EndsAt.Seq, r.EndsAt.Txid, r.EndsAt.Height, r.Latest)
+	_, _ = fmt.Fprintf(o, "ends    seq %d %s height %d: the audit covers nothing after it; %s\n", r.EndsAt.Seq, r.EndsAt.Txid, r.EndsAt.Height, r.Latest)
 	if r.OK {
-		fmt.Fprintf(o, "audit   OK: %d token(s) mined, the owner's, linked from the first, lawful, consistent and keyed to the group\n", len(r.Tokens))
+		_, _ = fmt.Fprintf(o, "audit   OK: %d token(s) mined, the owner's, linked from the first, lawful, consistent and keyed to the group\n", len(r.Tokens))
 	} else {
-		fmt.Fprintln(o, "audit   FAILED")
+		_, _ = fmt.Fprintln(o, "audit   FAILED")
 	}
 }
 

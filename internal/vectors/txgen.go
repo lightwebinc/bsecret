@@ -272,7 +272,6 @@ func genIndex(e *txEnv, files map[string][]byte) error {
 		rec   *secrec.Secret
 		raw   []byte
 		vout  uint32
-		want  string
 	}
 	var cars []car
 	for _, k := range e.v.Order {

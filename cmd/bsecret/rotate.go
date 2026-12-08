@@ -160,12 +160,12 @@ func cmdRotate(ctx context.Context, g *global, args []string) error {
 		if hypothetical {
 			when = "were the group to begin a new epoch now"
 		}
-		fmt.Fprintf(g.stdout, "ready   %d secret(s) owe a re-keying or a retirement (%s), and each has a choice: a revoke can be finished in %d token(s)\n",
+		_, _ = fmt.Fprintf(g.stdout, "ready   %d secret(s) owe a re-keying or a retirement (%s), and each has a choice: a revoke can be finished in %d token(s)\n",
 			len(owes), when, max(1, (len(owes)+secrec.MaxDelta-1)/secrec.MaxDelta))
 		return nil
 	}
 	if !wr.Stand.Behind && len(owes) == 0 {
-		fmt.Fprintf(g.stdout, "vault   %s is %s: nothing to rotate\n", vread.Short(vid), wr.Stand)
+		_, _ = fmt.Fprintf(g.stdout, "vault   %s is %s: nothing to rotate\n", vread.Short(vid), wr.Stand)
 		if len(plan) > 0 {
 			g.say("the choices given were not used: nothing in the vault is under an earlier epoch")
 		}
@@ -181,17 +181,17 @@ func cmdRotate(ctx context.Context, g *global, args []string) error {
 			if ev.Removed {
 				what = "a removal"
 			}
-			fmt.Fprintf(g.stdout, "epoch   %d acknowledged: the group began it at height %d (%s)\n", *res.Acknowledged, ev.Height, what)
+			_, _ = fmt.Fprintf(g.stdout, "epoch   %d acknowledged: the group began it at height %d (%s)\n", *res.Acknowledged, ev.Height, what)
 		}
 		for _, n := range res.Rekeyed {
 			how := "the same value"
 			if plan[n].Set {
 				how = "a new value"
 			}
-			fmt.Fprintf(g.stdout, "rekeyed %s: %s under epoch %d\n", n, how, target)
+			_, _ = fmt.Fprintf(g.stdout, "rekeyed %s: %s under epoch %d\n", n, how, target)
 		}
 		for _, n := range res.Retired {
-			fmt.Fprintf(g.stdout, "retired %s\n", n)
+			_, _ = fmt.Fprintf(g.stdout, "retired %s\n", n)
 		}
 		for i := before; i < len(v.Tokens); i++ {
 			t := v.Tokens[i]
@@ -199,7 +199,7 @@ func cmdRotate(ctx context.Context, g *global, args []string) error {
 			if derr != nil {
 				return derr
 			}
-			fmt.Fprintf(g.stdout, "token   seq %d %s mined at height %d: %d secret(s), %d stale, epoch %d\n", rec.Seq, t.Txid, t.Height, rec.Count, rec.Stale, rec.Epoch)
+			_, _ = fmt.Fprintf(g.stdout, "token   seq %d %s mined at height %d: %d secret(s), %d stale, epoch %d\n", rec.Seq, t.Txid, t.Height, rec.Count, rec.Stale, rec.Epoch)
 		}
 	}
 	if err != nil {
@@ -208,7 +208,7 @@ func cmdRotate(ctx context.Context, g *global, args []string) error {
 	if err := g.sweepEnded(ctx, w, vid, *keep); err != nil {
 		return err
 	}
-	fmt.Fprintf(g.stdout, "vault   %s settled at epoch %d\n", vread.Short(vid), target)
+	_, _ = fmt.Fprintf(g.stdout, "vault   %s settled at epoch %d\n", vread.Short(vid), target)
 	return nil
 }
 
@@ -221,7 +221,7 @@ func (g *global) sweepEnded(ctx context.Context, w *writer, vid string, keep boo
 	}
 	n, err := w.eng.SweepEnded(ctx, v, !keep, nil)
 	if n > 0 {
-		fmt.Fprintf(g.stdout, "swept   %d version(s) keyed under epochs that have ended, or never listed: retracted at every honest host\n", n)
+		_, _ = fmt.Fprintf(g.stdout, "swept   %d version(s) keyed under epochs that have ended, or never listed: retracted at every honest host\n", n)
 		g.say("a sweep is not erasure: a copy anyone kept stays a copy, and what a removed member read stays read")
 	}
 	return werr(err)

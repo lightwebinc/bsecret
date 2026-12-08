@@ -110,11 +110,11 @@ func replayFrom(t *testing.T, into, from *rig, maxQ, maxO int) walked {
 }
 
 type vectorWorld struct {
-	f                          *txFile
-	crypt, org, vault, second  string
-	questions                  []map[string]string
-	carriers, tokens           []string
-	unreachable, unreachableQs map[string]bool
+	f                         *txFile
+	crypt, org, vault, second string
+	questions                 []map[string]string
+	carriers, tokens          []string
+	unreachable               map[string]bool
 }
 
 // world reads the vectors and the questions every class asks of them. The
@@ -149,16 +149,14 @@ func readWorld(t *testing.T) *vectorWorld {
 		return m
 	}
 	_, spent := f.admits(t, "sweep")
-	for _, x := range []map[string]string{
+	vw.questions = append(vw.questions, []map[string]string{
 		q(), q("seq", "0"), q("seq", "1"), q("seq", "2"), q("seq", "3"),
 		{"crypt": vw.crypt, "org": vw.org, "vault": vw.second}, {"crypt": vw.crypt, "org": vw.org, "vault": vw.second, "seq": "0"},
 		{"crypt": vw.crypt, "vaultsOf": vw.org},
 		{"crypt": vw.crypt, "org": vw.org, "secretsOf": vw.vault}, {"crypt": vw.crypt, "org": vw.org, "secretsOf": vw.second},
 		{"crypt": vw.crypt, "spent": spent[0]}, {"crypt": vw.crypt, "spent": spent[1]},
 		{"crypt": vw.crypt, "audit": vw.org, "vault": vw.vault},
-	} {
-		vw.questions = append(vw.questions, x)
-	}
+	}...)
 	for _, name := range []string{"tx/api-token", "tx/db-password", "tx/tls-key"} {
 		id := sid(t, vw.vault, name)
 		vw.questions = append(vw.questions, q("secret", id), q("pending", id), q("secret", id, "version", "1"), q("secret", id, "version", "2"),

@@ -123,9 +123,9 @@ func cmdKill(ctx context.Context, g *global, args []string) error {
 		}
 		trees := killTrees(st, func(txid string, vout uint32) bool { return sweptIn(st, txid, vout) })
 		for _, t := range trees {
-			fmt.Fprintf(g.stdout, "would sweep secret tree %s: %d of %d output(s), %d version(s) of this home's record on it\n", t.txid, len(t.vouts), t.count, t.versions)
+			_, _ = fmt.Fprintf(g.stdout, "would sweep secret tree %s: %d of %d output(s), %d version(s) of this home's record on it\n", t.txid, len(t.vouts), t.count, t.versions)
 		}
-		fmt.Fprintf(g.stdout, "%d tree(s) to sweep; nothing was sent (pass -yes)\n", len(trees))
+		_, _ = fmt.Fprintf(g.stdout, "%d tree(s) to sweep; nothing was sent (pass -yes)\n", len(trees))
 		return nil
 	}
 	// Work an earlier command left unfinished does not stop the kill
@@ -162,7 +162,7 @@ func cmdKill(ctx context.Context, g *global, args []string) error {
 			g.say("secret tree %s: NOT SWEPT: %v", t.txid, err)
 			continue
 		}
-		fmt.Fprintf(g.stdout, "swept   secret tree %s with %s: %d output(s), mined at height %d\n", t.txid, sw.Txid, len(sw.Vouts), sw.Height)
+		_, _ = fmt.Fprintf(g.stdout, "swept   secret tree %s with %s: %d output(s), mined at height %d\n", t.txid, sw.Txid, len(sw.Vouts), sw.Height)
 	}
 	if err := w.eng.RetireTrees(); err != nil {
 		return err
@@ -180,7 +180,7 @@ func cmdKill(ctx context.Context, g *global, args []string) error {
 		}
 		return incomplete("%d output(s) of %d tree(s) are spent by a transaction that has not mined yet or that the node could not show; run bsecret kill -confirm KILL -yes again", n, len(rest))
 	}
-	fmt.Fprintf(g.stdout, "killed  %d tree(s) swept: every version they funded is retracted at every honest host\n", len(trees))
+	_, _ = fmt.Fprintf(g.stdout, "killed  %d tree(s) swept: every version they funded is retracted at every honest host\n", len(trees))
 	g.say("a sweep is not erasure: the vaults' tokens stay, a copy anyone kept stays a copy, and a value anyone read stays read")
 	return nil
 }

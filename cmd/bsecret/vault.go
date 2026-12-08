@@ -140,7 +140,7 @@ func (g *global) vaultCreate(ctx context.Context, group, name, hall, anchor, lab
 			return err
 		}
 		name = drawn
-		fmt.Fprintf(g.stderr, "note: no -name: the display name %s is drawn at random; a display name is public\n", name)
+		_, _ = fmt.Fprintf(g.stderr, "note: no -name: the display name %s is drawn at random; a display name is public\n", name)
 	}
 	if len(name) > secrec.MaxName {
 		return usage("-name: the vault's display name, 1 to %d bytes", secrec.MaxName)
@@ -188,7 +188,7 @@ func (g *global) vaultCreate(ctx context.Context, group, name, hall, anchor, lab
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(g.stdout, "vault   %s\nname    %s\ncrypt   %s\ngroup   %s in hall %s\nepoch   %d\nanchor  %s\nlabels  %s\ntoken   seq 0 %s mined at height %d\n",
+	_, _ = fmt.Fprintf(g.stdout, "vault   %s\nname    %s\ncrypt   %s\ngroup   %s in hall %s\nepoch   %d\nanchor  %s\nlabels  %s\ntoken   seq 0 %s mined at height %d\n",
 		v.ID, field(v.Name), v.Crypt, v.Group, v.Hall, rec.Epoch, anchor, strings.Join(v.Labels, ","), last.Txid, last.Height)
 	return nil
 }
@@ -227,7 +227,7 @@ func (g *global) vaultList(ctx context.Context) error {
 	for _, id := range ids {
 		key, _ := vread.Hex32(id)
 		v := toks[key].Token.Vault
-		fmt.Fprintf(g.stdout, "%s  %s  seq %d epoch %d, %d secret(s), %d stale, %s\n", id, field(v.Name), v.Seq, v.Epoch, v.Count, v.Stale, anchorName(v.Anchor))
+		_, _ = fmt.Fprintf(g.stdout, "%s  %s  seq %d epoch %d, %d secret(s), %d stale, %s\n", id, field(v.Name), v.Seq, v.Epoch, v.Count, v.Stale, anchorName(v.Anchor))
 	}
 	g.say("%d vault(s) of %s answered in crypt %s; an answer here is a host's claim, and a vault is verified when it is read", len(ids), t.orgHex, t.crypt)
 	return problem
@@ -244,25 +244,25 @@ func (g *global) vaultShow(ctx context.Context) error {
 	}
 	head := o.chain.Head().Token.Vault
 	out := g.stdout
-	fmt.Fprintf(out, "vault   %s\nname    %s\nowner   %s\ncrypt   %s\ngroup   %s in hall %s\nanchor  %s\nlabels  %s\n", t.vaultHex(), field(head.Name), t.orgHex, t.crypt,
+	_, _ = fmt.Fprintf(out, "vault   %s\nname    %s\nowner   %s\ncrypt   %s\ngroup   %s in hall %s\nanchor  %s\nlabels  %s\n", t.vaultHex(), field(head.Name), t.orgHex, t.crypt,
 		reader.GroupHex(head.Group), head.Hall, anchorName(head.Anchor), strings.Join(head.Labels, ","))
 	for i, tok := range o.chain.Tokens {
 		v := tok.Token.Vault
-		fmt.Fprintf(out, "token   seq %d %s height %d epoch %d +%d ~%d -%d: %d secret(s), %d stale: %s\n", v.Seq, tok.Txid, tok.Height, v.Epoch,
+		_, _ = fmt.Fprintf(out, "token   seq %d %s height %d epoch %d +%d ~%d -%d: %d secret(s), %d stale: %s\n", v.Seq, tok.Txid, tok.Height, v.Epoch,
 			len(v.Create), len(v.Update), len(v.Retire), v.Count, v.Stale, o.chain.Statuses[i])
 	}
-	fmt.Fprintf(out, "state   %s\n", o.stand)
+	_, _ = fmt.Fprintf(out, "state   %s\n", o.stand)
 	word, _, lerr := g.latest(ctx, o)
 	if lerr != nil {
 		return lerr
 	}
-	fmt.Fprintf(out, "latest  %s\n", word)
+	_, _ = fmt.Fprintf(out, "latest  %s\n", word)
 	for _, c := range o.chain.Set() {
 		line := fmt.Sprintf("secret  %s version %d epoch %d (listed at seq %d)", hex.EncodeToString(c.ID[:]), c.Version, c.Epoch, c.Seq)
 		if c.Epoch < o.group.Current().Epoch {
 			line += ": EXPOSED"
 		}
-		fmt.Fprintln(out, line)
+		_, _ = fmt.Fprintln(out, line)
 	}
 	if o.chain.Broken() != "" || o.stand.Ahead {
 		return refused("the vault is not usable as its owner left it")

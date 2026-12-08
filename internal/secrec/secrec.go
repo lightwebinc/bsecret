@@ -89,6 +89,7 @@ var (
 	MagicPayloadV2 = []byte{'s', 'e', 'p', 0x02}
 )
 
+// The domain separators of the v2 hashes.
 const (
 	DomainVaultIDV2   = "bsecret vault id v2"
 	DomainSecretIDV2  = "bsecret secret id v2"

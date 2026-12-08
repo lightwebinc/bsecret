@@ -178,7 +178,7 @@ func (m *Members) memberOf(ctx context.Context, url, hall, org, identity string)
 		m.o.Host.Log("bsecret private crypt: a hall host could not be asked", map[string]any{"url": url, "err": err.Error()})
 		return -1
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	text, err := io.ReadAll(io.LimitReader(res.Body, MaxHallAnswer+1))
 	if err != nil || res.StatusCode != http.StatusOK || len(text) > MaxHallAnswer {
 		return -1

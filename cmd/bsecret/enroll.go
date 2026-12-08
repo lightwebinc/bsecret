@@ -271,7 +271,7 @@ func (g *global) enrollRequest(ctx context.Context, args []string) error {
 	g.say("key          %s", r.Key)
 	g.say("fingerprint  %s   (the owner compares this before approving)", fingerprint(mustHex(r.Key)))
 	g.say("give the owner the line below; they run: bsecret enroll approve '<line>'; then: bsecret enroll wait")
-	fmt.Fprintln(g.stdout, line)
+	_, _ = fmt.Fprintln(g.stdout, line)
 	return nil
 }
 
@@ -344,8 +344,8 @@ func (g *global) enrollApprove(ctx context.Context, args []string) error {
 	if r.Label != "" {
 		label = field(r.Label)
 	}
-	fmt.Fprintf(g.stdout, "request     %s joins %s in hall %s\n", r.Key, what, hall)
-	fmt.Fprintf(g.stdout, "fingerprint %s\nlabel       %s (a claim)\nmade        %s\n", fingerprint(mustHex(r.Key)), label, at.UTC().Format(time.RFC3339))
+	_, _ = fmt.Fprintf(g.stdout, "request     %s joins %s in hall %s\n", r.Key, what, hall)
+	_, _ = fmt.Fprintf(g.stdout, "fingerprint %s\nlabel       %s (a claim)\nmade        %s\n", fingerprint(mustHex(r.Key)), label, at.UTC().Format(time.RFC3339))
 	argv := []string{}
 	if *borgHome != "" {
 		argv = append(argv, "-home", *borgHome)
@@ -355,10 +355,10 @@ func (g *global) enrollApprove(ctx context.Context, args []string) error {
 		argv = append(argv, "-expiry", *expiry)
 	}
 	if *printOnly {
-		fmt.Fprintf(g.stdout, "run         %s %s\n", *borgCmd, strings.Join(argv, " "))
+		_, _ = fmt.Fprintf(g.stdout, "run         %s %s\n", *borgCmd, strings.Join(argv, " "))
 		return nil
 	}
-	fmt.Fprintf(g.stdout, "running     %s %s\n", *borgCmd, strings.Join(argv, " "))
+	_, _ = fmt.Fprintf(g.stdout, "running     %s %s\n", *borgCmd, strings.Join(argv, " "))
 	cmd := exec.CommandContext(ctx, *borgCmd, argv...) //nolint:gosec // the operator's own command, and checked arguments
 	cmd.Stdout, cmd.Stderr = g.stdout, g.stderr
 	if err := cmd.Run(); err != nil {
@@ -368,7 +368,7 @@ func (g *global) enrollApprove(ctx context.Context, args []string) error {
 		}
 		return usage("run borg (-borg-cmd %s): %v", *borgCmd, err)
 	}
-	fmt.Fprintf(g.stdout, "approved    the machine picks up its membership with: bsecret enroll wait\n")
+	_, _ = fmt.Fprintf(g.stdout, "approved    the machine picks up its membership with: bsecret enroll wait\n")
 	return nil
 }
 
@@ -412,7 +412,7 @@ func (g *global) enrollWait(ctx context.Context, args []string) error {
 			return err
 		}
 		if ok {
-			fmt.Fprintln(g.stdout, why)
+			_, _ = fmt.Fprintln(g.stdout, why)
 			return nil
 		}
 		if !time.Now().Add(*every).Before(end) {

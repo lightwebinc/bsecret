@@ -76,16 +76,16 @@ func (s *Store) Put(ct []byte) (string, error) {
 		return "", err
 	}
 	if _, err := tmp.Write(ct); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
+		_ = tmp.Close()
+		_ = os.Remove(tmp.Name())
 		return "", err
 	}
 	if err := tmp.Close(); err != nil {
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return "", err
 	}
 	if err := os.Chmod(tmp.Name(), 0o644); err != nil { //nolint:gosec // ciphertext is public
-		os.Remove(tmp.Name())
+		_ = os.Remove(tmp.Name())
 		return "", err
 	}
 	return p, os.Rename(tmp.Name(), p)
@@ -147,7 +147,7 @@ func readBounded(path string, length uint64) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	return io.ReadAll(io.LimitReader(f, int64(length)+1)) //nolint:gosec // bounded by the record bound
 }
 
@@ -164,7 +164,7 @@ func (s *Store) fetch(ctx context.Context, url string, length uint64) ([]byte, e
 	if err != nil {
 		return nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("%s: status %d", url, resp.StatusCode)
 	}

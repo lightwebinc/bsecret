@@ -278,7 +278,7 @@ func cmdServe(ctx context.Context, g *global, args []string) error {
 		_ = h.st.Save()
 		st := s.status()
 		b, _ := json.MarshalIndent(st, "", "  ")
-		fmt.Fprintln(g.stdout, string(b))
+		_, _ = fmt.Fprintln(g.stdout, string(b))
 		for _, v := range st {
 			if !v.OK || !v.Usable {
 				return incomplete("a vault was not read whole: %s", v.ID)

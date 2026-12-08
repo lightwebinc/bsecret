@@ -108,6 +108,7 @@ no coin is [QUICKSTART.md](QUICKSTART.md).
 | Implement a compatible owner, reader, auditor or host | [docs/spec.md](docs/spec.md) (the specification) |
 | Know what cannot change once published | [docs/frozen.md](docs/frozen.md) |
 | Know what comes next | [docs/roadmap.md](docs/roadmap.md) |
+| See what changed, release by release | [CHANGELOG.md](CHANGELOG.md) |
 
 ## Build and test
 
@@ -115,7 +116,7 @@ no coin is [QUICKSTART.md](QUICKSTART.md).
 $ (cd host && npm ci)   # once: the TypeScript package's dependencies
 $ make verify           # gofmt, vet, dependency set, licenses, typecheck, vectors, tests
 $ make bsecret          # the command, bin/bsecret
-$ make module           # the host module, host/bundle/bsecret-module.js
+$ make module           # the frozen TypeScript host module, host/bundle/bsecret-module.js
 $ make vectors          # regenerate the golden vectors, both languages
 $ make e2e REFERENCE_HOST=/path/to/host   # the module on a local reference overlay host
 $ make e2e-client REFERENCE_HOST=/path/to/host BORG_MODULE=/path/to/borg-module.js
@@ -132,9 +133,10 @@ only the tests and the devchain and vectors commands import.
 
 The record layer exists twice, held to one set of vectors: `internal/secrec`
 in Go, and `host/` in TypeScript. Each reads what the other writes
-(`testdata/vectors`, `testdata/ts`). `host/` is also the host module: the
-topic manager `tm_bsecret_<crypt>` and the lookup service
-`ls_bsecret`, bundled into one file an overlay host loads by path.
+(`testdata/vectors`, `testdata/ts`). `host/` is also the frozen TypeScript
+host module: the topic manager `tm_bsecret_<crypt>` and the lookup service
+`ls_bsecret`, bundled into one file a TypeScript overlay host loads by
+path. The host to run is overlay-engine with the Go module, `module/`.
 
 ## Security
 

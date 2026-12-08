@@ -17,6 +17,7 @@
 name: bsecret-quickstart
 
 x-host: &host
+  # Built locally by `make docker-build-host`; not published.
   image: ${BSECRET_HOST_IMAGE:-ghcr.io/lightwebinc/bsecret-host:latest}
   depends_on:
     db:
@@ -27,6 +28,7 @@ x-host: &host
 
 services:
   chain:
+    # Built locally by `make docker-build`; not published.
     image: ${DEVCHAIN_IMAGE:-ghcr.io/lightwebinc/bsecret-devchain:latest}
     volumes:
       - chain:/var/lib/devchain

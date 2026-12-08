@@ -82,7 +82,10 @@ You need [Docker](https://docs.docker.com/get-docker/) with Compose, and
 this repository. Build the images first (`make docker-build` here and
 `make docker-build-host BORG_HOST_IMAGE=<borg's host image>`, and borg's
 command image from the borg repository), or set `BSECRET_IMAGE`,
-`BSECRET_HOST_IMAGE`, `DEVCHAIN_IMAGE` and `BORG_IMAGE` to published ones.
+`BSECRET_HOST_IMAGE`, `DEVCHAIN_IMAGE` and `BORG_IMAGE` to images of your
+own. Only `ghcr.io/lightwebinc/bsecret` and `ghcr.io/lightwebinc/borg` are
+published; `bsecret-host` and `bsecret-devchain` are built locally, and so
+is borg's host image (`make docker-build-host` in the borg repository).
 
 ```mermaid
 flowchart LR

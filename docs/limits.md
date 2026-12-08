@@ -173,6 +173,21 @@ this version chooses) or **the contract's** (a record bound).
 | Signed responses one session is given (`BSECRET_RESPONSES_PER_SEC`, `BSECRET_RESPONSE_BURST`) | 5 a second, 20 at once | host policy; over it answered 429 with `Retry-After`, with nothing signed; a signed request sent twice is refused | One handshake must not buy signatures without end | Not on the plane |
 | Lookups | host policy | answered 429 with `Retry-After` | Lookup is an unauthenticated surface; a client respects it | Same |
 
+## What each party learns
+
+Stated in the [user guide](user-guide.md#who-sees-what) and in
+[spec.md](spec.md); this table only gathers it.
+
+| Party | What it sees | Stated in |
+| --- | --- | --- |
+| Anyone who reads the chain | every vault token: the organization's key, the crypt, the vault's identifier and display name, its borg hall and group, the epoch it acknowledges, its labels and anchor mode, and for every change the identifiers of the secrets that entered, changed or left, how many it holds, how many are stale, and the block it mined in | user guide, "Who sees what"; spec section 18 item 7 |
+| An overlay host of the crypt | all of that, and each version's record: its secret's identifier, its label, the padded length of its ciphertext, and when it was published. A host cannot decrypt | user guide, "Who sees what"; spec section 18 items 7 and 11 |
+| Anyone who can ask the crypt's hosts or follows its topic | the same as a host. For a private crypt, only its organizations and their groups' members can ask | user guide, "Who sees what" |
+| A host asked a priced question | the asker, authenticated under BRC-104. A free question is answered without authentication | spec section 10.3 |
+| A third party asked whether a token is unspent | which vaults the reader or writer uses, and when | spec section 18 item 19 |
+| The members of an epoch, and the owner | the name, value, media type and claims of every version keyed under that epoch. A removed member keeps every version keyed under an epoch it held | user guide, "Who sees what"; spec section 18 item 1 |
+| Nobody else | a name, a value or a content key. An identifier is a hash anyone who knows the vault can recompute from a guessed name | user guide, "Who sees what" |
+
 ## Known limits
 
 These are not settings. Each is something the tooling or the contract does

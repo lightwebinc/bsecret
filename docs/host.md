@@ -110,7 +110,8 @@ Every refusal is raised (spec section 11.1), so the engine stores nothing
 for it and a later submission of the same txid is decided again: a copy
 offered first in a worse BEEF cannot suppress the genuine object, and a
 token refused while the host's headers lagged is admitted once they catch
-up. A verdict depends on the submission's bytes and the host's headers and
+up. overlay-engine answers a final refusal `400` and `unmined`, which may
+verify later, `503` (send it again). A verdict depends on the submission's bytes and the host's headers and
 on nothing else: admission never reads another topic, another record, the
 group's chain or anything the topic holds. So a carrier is admitted whatever
 vault and epoch it names, and a token whether or not the host holds its

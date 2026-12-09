@@ -5,6 +5,15 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+## 0.9.1 - 2026-12-09
+
+### Changed
+
+- bcommon v0.50.0 (was v0.44.0) and borg v0.12.1 (was v0.10.0). No change
+  to what bsecret accepts, sends or stores; borg's golden vectors pass
+  unchanged.
+- Documentation: what each party learns.
+
 ## 0.9.0 - 2026-12-08
 
 ### Changed

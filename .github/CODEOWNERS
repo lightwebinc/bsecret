@@ -1,2 +1,8 @@
+# Code that moves money (builds or signs a spend, or decides who is paid)
+# is reviewed by the second owner; the last matching line decides.
 # Every change is reviewed by the maintainer.
 * @jefflightweb
+
+/cmd/bsecret/paid.go @lightweb-inc
+/cmd/bsecret/held.go @lightweb-inc
+/cmd/bsecret/payee.go @lightweb-inc

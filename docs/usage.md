@@ -206,9 +206,13 @@ To move a home to another host:
 
 A host with no lasting identity of its own, above all a container (a new
 host name each time it is made), sets `host_id` (`-host-id`,
-`BSECRET_HOST_ID`) to a value that stays the same across restarts. A lease
-taken under a `host_id` is that identity's alone, so the first run with a
-new or changed `host_id` takes the lease with `-take-lease`.
+`BSECRET_HOST_ID`) to a value that stays the same across restarts. Set it
+in the environment, with the flag, or in a config file kept outside the
+home, never in the home's own `config`: that file moves with the home, so
+every host that picked the home up would read as the same host and the
+lease would refuse none of them. A lease taken under a `host_id` is that
+identity's alone, so the first run with a new or changed `host_id` takes
+the lease with `-take-lease`.
 
 The lease is a record, not an arbiter: two hosts that start on a home with
 no lease in the same moment can both succeed, and on a tree that is copied

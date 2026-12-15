@@ -5,6 +5,21 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- A home is used from one host at a time. Besides the lock, which excludes
+  other commands on the same host, the first command that takes a home
+  writes a lease naming its host, and a command on another host is refused
+  until it is run once with `-take-lease`. A container sets `host_id`
+  (`-host-id`, `BSECRET_HOST_ID`), a value that stays the same across
+  restarts: a container made again without one (a Kubernetes pod, for
+  example) is refused the home it used before.
+
+### Changed
+
+- bcommon v0.51.0 (was v0.50.0), for its `homelock` package. Its
+  `resolve.IsPublic` also counts more reserved IPv6 prefixes as not public.
+
 ## 0.9.1 - 2026-12-09
 
 ### Changed

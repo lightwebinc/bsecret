@@ -16,6 +16,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
 	"github.com/lightwebinc/bcommon/carrier"
+	"github.com/lightwebinc/bcommon/homelock"
 
 	"github.com/lightwebinc/borg/borgrec"
 	"github.com/lightwebinc/borg/reader"
@@ -674,7 +675,7 @@ func TestAReaderWaitsForItsHome(t *testing.T) {
 	h := newHarness(t)
 	h.vault()
 	h.put("db/password", "one")
-	unlock, err := state.Lock(filepath.Join(h.dir, "alice", "lock"))
+	unlock, err := homelock.Lock(context.Background(), filepath.Join(h.dir, "alice"), homelock.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1145,4 +1146,33 @@ func TestABudgetRunsOutBetweenPages(t *testing.T) {
 	if paid(r) != 2 || !strings.Contains(r.stdout, " for audit-after,") || !strings.Contains(r.stdout, fmt.Sprintf("audit   OK: %d token(s)", limits.TokenPage+1)) {
 		t.Fatalf("a budget of two pages:\n%s\n%s", r.stdout, r.stderr)
 	}
+}
+
+// TestHomeLease: a home leased to another host is refused, naming that host
+// and -take-lease; -take-lease moves the lease here; a lease taken under
+// -host-id is that identity's alone.
+func TestHomeLease(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.vault()
+	h.put("db/password", "one")
+	home := filepath.Join(h.dir, "alice")
+	other := `{"v":1,"host":"other.example","since":"2026-01-01T00:00:00Z"}` + "\n"
+	if err := os.WriteFile(filepath.Join(home, homelock.LeaseFile), []byte(other), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.want(h.run("alice", "", "get", "db/password"), exitUsage, `leased to the host "other.example"`)
+	h.want(h.run("alice", "", "get", "db/password"), exitUsage, "-take-lease")
+	h.must("alice", "-take-lease", "get", "db/password")
+	if l, err := homelock.ReadLease(home); err != nil || l.Host == "other.example" {
+		t.Fatalf("lease after -take-lease: %+v %v", l, err)
+	}
+	h.must("alice", "get", "db/password")
+
+	h.must("alice", "-take-lease", "-host-id", "instance-a", "get", "db/password")
+	h.must("alice", "-host-id", "instance-a", "get", "db/password")
+	h.want(h.run("alice", "", "get", "db/password"), exitUsage, "-take-lease")
+	h.want(h.run("alice", "", "-host-id", "instance-b", "get", "db/password"), exitUsage, "-take-lease")
+	h.env["BSECRET_HOST_ID"] = "instance-a"
+	h.must("alice", "get", "db/password")
 }

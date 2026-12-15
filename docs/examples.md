@@ -258,9 +258,13 @@ $ bsecret kill -confirm KILL -yes     # retracts every version the home publishe
 
 ```console
 $ docker run --rm -v bsecret-home:/home/nonroot/.bsecret \
-    -e BSECRET_NETWORK=main \
+    -e BSECRET_NETWORK=main -e BSECRET_HOST_ID=owner-1 \
     ghcr.io/lightwebinc/bsecret doctor
 ```
+
+`BSECRET_HOST_ID` names this instance for the home's lease: a container is
+made again with a new host name
+([usage.md](usage.md#one-host-at-a-time)).
 
 ## 16. A reader that stays running, and Kubernetes
 
@@ -304,6 +308,7 @@ spec:
           image: ghcr.io/lightwebinc/bsecret:<version>
           args: ["serve", "-listen", "0.0.0.0:8250", "-token-file", "/run/bsecret/token"]
           envFrom: [{ configMapRef: { name: bsecret } }]   # BSECRET_NETWORK, _CRYPT, _ORG, _VAULT, _HOSTS
+          env: [{ name: BSECRET_HOST_ID, value: bsecret-serve }]   # the home's lease: the pod's name changes
           ports: [{ containerPort: 8250 }]
           readinessProbe: { httpGet: { path: /healthz, port: 8250 }, periodSeconds: 30 }
           volumeMounts:

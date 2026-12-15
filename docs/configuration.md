@@ -61,6 +61,7 @@ services and no defaults.
 | `header_token` | none | a bearer token sent to the header source (block-headers-service requires one unless its operator turned authentication off) |
 | `header_url` | `woc:<network>` on `main` and `test`; none on `regtest` | the header source every proof is checked against ([header sources](#header-sources)): `woc:main`, `woc:test`, `bhs:URL`, `arcade:URL`, `chaintracks:URL`, `wallet:URL`, or an overlay bridge's base URL |
 | `home` | `~/.bsecret` | the identity's home |
+| `host_id` | none | this host's identity for the home's lease ([usage.md](usage.md#one-host-at-a-time)), in place of the machine identifier and host name: for a host with no lasting identity of its own, above all a container. Keep it the same across restarts (the deployment's name for the instance) and different between instances. Hashed before it is written |
 | `hosts` | none | the crypt's overlay hosts, comma separated, at most 16: every host a reader asks and compares; in mode `unicast` every host a publisher submits to; in mode `plane` the hosts every mined object is also sent to directly |
 | `lookup_auth` | `off` | `on` asks every question of the crypt's hosts over BRC-104 as this home's identity, at each host's base URL: what a private crypt's hosts require ([host.md](host.md#keeping-a-crypt-private)). Needs a home; a question is never paid for this way |
 | `max_fetch` | `16777216` | the most ciphertext a reader fetches by hash, in bytes; at most 134217728 |
@@ -173,6 +174,7 @@ headers     woc:main tip 970084
 | --- | --- | --- |
 | `-config PATH` | none | the config file |
 | `-home DIR` | `home` | the identity's home |
+| `-host-id ID` | `host_id` | this host's identity for the home's lease |
 | `-crypt CRYPT` | `crypt` | the crypt identifier |
 | `-org KEY` | `org` | the owner a reader reads |
 | `-vault VAULT` | `vault` | the vault: its identifier, or its display name |
@@ -189,6 +191,7 @@ headers     woc:main tip 970084
 | `-mode MODE` | `mode` | `plane` or `unicast` |
 | `-network NET` | `network` | `main`, `test` or `regtest` |
 | `-quorum Q` | `quorum` | `all`, `majority`, `one` or N |
+| `-take-lease` | none | move the home's lease to this host, once ([usage.md](usage.md#one-host-at-a-time)) |
 | `-timeout DUR` | `timeout` | per request |
 | `-wallet SPEC` | `wallet` | where the identity key is held: `embedded` or `wire:<URL>` |
 | `-v` | none | verbose; also accepted after the command |
@@ -320,6 +323,11 @@ $ docker run --rm -v bsecret-home:/home/nonroot/.bsecret \
     -e BSECRET_NETWORK=main \
     ghcr.io/lightwebinc/bsecret doctor
 ```
+
+A container made again has a new host name and no machine identity, so the
+home's lease would refuse it: set `BSECRET_HOST_ID` to a value that stays
+the same for this instance, and run once with `-take-lease` when an
+existing home first gets one ([usage.md](usage.md#one-host-at-a-time)).
 
 `ghcr.io/lightwebinc/bsecret-devchain` (the `devchain` build target) is the
 sandbox's local regtest chain, and `bsecret-host` borg's host image with

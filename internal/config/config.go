@@ -91,6 +91,10 @@ type Config struct {
 	HeaderURL string
 	// Home is the identity's directory: key, coin pool and state.
 	Home string
+	// HostID is this host's identity for the home's lease, for a host with
+	// no lasting identity of its own (a container): a value that stays the
+	// same across restarts. Empty uses what the system reports.
+	HostID string
 	// Hosts are the overlay hosts of the crypt a reader asks. In mode
 	// unicast they are every host a publisher submits to; in mode plane
 	// mined objects also go to each of them directly.
@@ -216,7 +220,7 @@ func Defaults() Config {
 // setting at its default with no sign that the file was ever read.
 var Keys = []string{"arcade_key", "asset", "chain", "chain_tree_count", "content", "crypt", "delay", "facade", "fee_dust",
 	"fee_floor", "fee_max_rate", "fee_max_tx", "fee_min_rate", "fee_policy_urls", "fee_rate", "fee_source", "freshness",
-	"fund_unmined", "hall", "hall_hosts", "header_token", "header_url", "home", "hosts", "lookup_auth", "max_fetch", "mode", "network",
+	"fund_unmined", "hall", "hall_hosts", "header_token", "header_url", "home", "host_id", "hosts", "lookup_auth", "max_fetch", "mode", "network",
 	"object_bound", "org", "originator", "paid_host", "quorum", "rpc", "rpc_pass", "rpc_user", "settle", "timeout",
 	"tree_count", "vault", "wallet", "woc_key", "woc_rate"}
 
@@ -429,6 +433,8 @@ func (c Config) Apply(vals map[string]string) (Config, error) {
 			c.HeaderURL = v
 		case "home":
 			c.Home = v
+		case "host_id":
+			c.HostID = v
 		case "hosts":
 			c.Hosts = list(v)
 			if len(c.Hosts) > limits.MaxHosts {

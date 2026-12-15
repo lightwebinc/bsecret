@@ -542,6 +542,7 @@ every endpoint answers.
 | `WITHHELD` (exit 3) | the hosts answer tokens of the vault above the last one that links: a token between is missing | other hosts; `bsecret fill` |
 | `REFUSED token`, `REFUSED carrier` (exit 3) | the host named answered something that does not verify: a token, or a carrier whose bytes were substituted or damaged; it is not used, and the value is read from the hosts that answered what does | that host is at fault; tell its operator |
 | `another bsecret command is using the home` (exit 2) | one command at a time uses a home, a read too | wait for it, and run the command again |
+| `homelock: the home ... is leased to the host ...` (exit 2) | the home is used from another host | if nothing there uses it any more, run one command with `-take-lease` to move it here ([usage.md](usage.md#one-host-at-a-time)) |
 | `no host answers its carrier` (exit 3) | the vault lists it and no host holds it; proves nothing | `bsecret fill`, or the owner publishes it again |
 | `the vault's latest token ... is spent` on a write | another home moved the vault | `bsecret sync` |
 | `borg org signer` | the organization's signer key is not a member of the group | run `borg org signer` in the organization's borg home |

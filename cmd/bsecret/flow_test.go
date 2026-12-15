@@ -16,6 +16,7 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
+	"github.com/lightwebinc/bcommon/homelock"
 	"github.com/lightwebinc/bcommon/nodeapi"
 
 	"github.com/lightwebinc/bsecret/internal/engine"
@@ -1270,7 +1271,7 @@ func TestTheLockComesBeforeTheWallet(t *testing.T) {
 	h := newHarness(t)
 	h.vault()
 	home := filepath.Join(h.dir, "org")
-	unlock, err := state.Lock(filepath.Join(home, "lock"))
+	unlock, err := homelock.Lock(context.Background(), home, homelock.Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

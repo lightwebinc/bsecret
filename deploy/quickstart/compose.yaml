@@ -109,6 +109,10 @@ services:
       BORG_CHAIN: asset:http://chain:8080
       BORG_RPC: http://chain:8080/rpc
       BORG_SETTLE: rpc:http://chain:8080/rpc
+      # Each `docker compose run` is a new container with a new host name:
+      # a fixed host id keeps the home's lease this command's (borg reads
+      # it once it takes a lease on its homes).
+      BORG_HOST_ID: quickstart-borg
     volumes:
       - borg-home:/home/nonroot/.borg
 
@@ -137,6 +141,10 @@ services:
       BSECRET_CHAIN: asset:http://chain:8080
       BSECRET_RPC: http://chain:8080/rpc
       BSECRET_SETTLE: rpc:http://chain:8080/rpc
+      # Each `docker compose run` is a new container with a new host name,
+      # and the home's lease would refuse the second one: a fixed host id
+      # names this command (docs/usage.md, "One host at a time").
+      BSECRET_HOST_ID: quickstart-cli
     volumes:
       - home:/home/nonroot/.bsecret
       - borg-home:/home/nonroot/.borg:ro

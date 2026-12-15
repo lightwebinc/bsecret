@@ -167,3 +167,41 @@ func TestFeeKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckHostID(t *testing.T) {
+	dir := t.TempDir()
+	home := filepath.Join(dir, "home")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	in := filepath.Join(home, "config")
+	out := filepath.Join(dir, "config")
+	for _, p := range []string{in, out} {
+		if err := os.WriteFile(p, []byte("host_id = a\nhome = "+home+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	none := func(string) string { return "" }
+	c, err := Load(in, none)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.CheckHostID(); err == nil || !strings.Contains(err.Error(), "BSECRET_HOST_ID") || !strings.Contains(err.Error(), "-host-id") {
+		t.Fatalf("host_id in the home's config: %v", err)
+	}
+	if c, err = c.Apply(map[string]string{"host_id": "b"}); err != nil || c.CheckHostID() != nil {
+		t.Fatalf("a flag over the file: %v %v", err, c.CheckHostID())
+	}
+	env := func(k string) string {
+		if k == "BSECRET_HOST_ID" {
+			return "b"
+		}
+		return ""
+	}
+	if c, err = Load(in, env); err != nil || c.CheckHostID() != nil {
+		t.Fatalf("the environment over the file: %v %v", err, c.CheckHostID())
+	}
+	if c, err = Load(out, none); err != nil || c.CheckHostID() != nil {
+		t.Fatalf("a config file outside the home: %v %v", err, c.CheckHostID())
+	}
+}

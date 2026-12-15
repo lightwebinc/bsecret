@@ -28,6 +28,7 @@ import (
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/feepolicy"
 	"github.com/lightwebinc/bcommon/guard"
+	"github.com/lightwebinc/bcommon/homelock"
 	"github.com/lightwebinc/bcommon/mint"
 	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/payee"
@@ -157,14 +158,25 @@ func (g *global) openWallet() (*homeWallet, error) {
 	return &homeWallet{signer: s, Pool: pool, Wire: strings.TrimPrefix(g.cfg.Wallet, "wire:")}, nil
 }
 
+// noHome is the answer of a command that needs a home where there is none.
+func (g *global) noHome() error {
+	return fmt.Errorf("open the home %s: %w (run `bsecret init`)", g.cfg.Home, os.ErrNotExist)
+}
+
 // lockHome takes the home's lock: one command that spends from the pool or
-// writes the state at a time.
+// writes the state at a time, on one host. The lease names the host that
+// uses the home; another host is refused until -take-lease.
 func (g *global) lockHome() (func(), error) {
-	unlock, err := state.Lock(filepath.Join(g.cfg.Home, "lock"))
-	if errors.Is(err, state.ErrLocked) {
+	unlock, err := homelock.Lock(context.Background(), g.cfg.Home, homelock.Options{TakeLease: g.takeLease, Override: "-take-lease", HostID: g.cfg.HostID})
+	switch {
+	case errors.Is(err, homelock.ErrInUse):
 		return nil, usage("another bsecret command is using the home %s (one at a time)", g.cfg.Home)
+	case errors.Is(err, homelock.ErrLeased):
+		return nil, usage("%v", err)
+	case err != nil:
+		return nil, fmt.Errorf("lock the home %s: %w", g.cfg.Home, err)
 	}
-	return unlock, err
+	return unlock, nil
 }
 
 // home is an open, locked home: its wallet and its state.
@@ -181,7 +193,7 @@ type home struct {
 // put back coins that command spent.
 func (g *global) lockedWallet() (*homeWallet, func(), error) {
 	if !g.hasHome() {
-		return nil, nil, fmt.Errorf("open the home %s: %w (run `bsecret init`)", g.cfg.Home, os.ErrNotExist)
+		return nil, nil, g.noHome()
 	}
 	unlock, err := g.lockHome()
 	if err != nil {
@@ -716,14 +728,8 @@ func cmdInit(_ context.Context, g *global, args []string) error {
 	if *borg != "" {
 		*from = filepath.Join(*borg, "identity.json")
 	}
-	if *from != "" {
-		if err := adoptIdentity(g.cfg.Home, *from); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintln(g.stdout, "created", g.cfg.Home, "around the identity in", *from)
-	}
-	// The lock is taken before the wallet is made or opened: a home that
-	// exists may be in use.
+	// The lock is taken before the identity is copied in and before the
+	// wallet is made or opened: a home that exists may be in use.
 	if err := os.MkdirAll(g.cfg.Home, 0o700); err != nil {
 		return err
 	}
@@ -732,6 +738,12 @@ func cmdInit(_ context.Context, g *global, args []string) error {
 		return err
 	}
 	defer unlock()
+	if *from != "" {
+		if err := adoptIdentity(g.cfg.Home, *from); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(g.stdout, "created", g.cfg.Home, "around the identity in", *from)
+	}
 	if g.cfg.Wallet != "" && g.cfg.Wallet != config.WalletEmbedded {
 		return g.initWallet()
 	}

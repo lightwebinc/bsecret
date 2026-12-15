@@ -109,6 +109,11 @@ global flags:
   -config PATH        config file (default $BSECRET_HOME/config,
                       $XDG_CONFIG_HOME/bsecret/config, ~/.bsecret/config)
   -home DIR           the identity's home (default ~/.bsecret)
+  -host-id ID         this host's identity for the home's lease, for a host
+                      with no lasting identity of its own (a container);
+                      keep it the same across restarts
+  -take-lease         move the home's lease to this host: once, after
+                      nothing on the host that holds it uses the home
   -crypt CRYPT        the crypt identifier <name>_<suffix>
   -org KEY            the owner a reader reads (default: this home's own)
   -vault VAULT        the vault: its identifier, or its display name
@@ -183,12 +188,14 @@ func helpOrUsage(err error) error {
 
 // global is the resolved configuration and the shared flags.
 type global struct {
-	cfg     config.Config
-	verbose bool
-	stdin   io.Reader
-	stdout  io.Writer
-	stderr  io.Writer
-	getenv  func(string) string
+	cfg config.Config
+	// takeLease is -take-lease: move the home's lease to this host.
+	takeLease bool
+	verbose   bool
+	stdin     io.Reader
+	stdout    io.Writer
+	stderr    io.Writer
+	getenv    func(string) string
 	// terminal reports whether standard output is a terminal: a secret's
 	// value is never written to one unless asked.
 	terminal bool
@@ -278,6 +285,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	var (
 		cfgPath   = fs.String("config", "", "")
 		home      = fs.String("home", "", "")
+		hostID    = fs.String("host-id", "", "")
 		crypt     = fs.String("crypt", "", "")
 		org       = fs.String("org", "", "")
 		vault     = fs.String("vault", "", "")
@@ -286,6 +294,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		headerURL = fs.String("header-url", "", "")
 		chain     = fs.String("chain", "", "")
 		settle    = fs.String("settle", "", "")
+		takeLease = fs.Bool("take-lease", false, "")
 		feeRate   = fs.String("fee-rate", "", "")
 		feeSource = fs.String("fee-source", "", "")
 		feeFloor  = fs.String("fee-floor", "", "")
@@ -334,7 +343,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return exitUsage
 	}
 	over := map[string]string{}
-	for k, v := range map[string]string{"home": *home, "crypt": *crypt, "org": *org, "vault": *vault, "hosts": *hosts,
+	for k, v := range map[string]string{"home": *home, "host_id": *hostID, "crypt": *crypt, "org": *org, "vault": *vault, "hosts": *hosts,
 		"hall_hosts": *hallHosts, "header_url": *headerURL, "chain": *chain, "settle": *settle, "fee_rate": *feeRate,
 		"fee_source": *feeSource, "fee_floor": *feeFloor, "fee_max_rate": *feeMax, "fee_max_tx": *feeMaxTx, "mode": *mode,
 		"network": *network, "quorum": *quorum, "timeout": *timeout, "wallet": *walletF} {
@@ -349,6 +358,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	if cfg, err = cfg.Resolve(); err == nil {
 		err = cfg.CheckNetwork()
 	}
+	if err == nil {
+		err = cfg.CheckHostID()
+	}
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "bsecret:", err)
 		return exitUsage
@@ -357,7 +369,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		_, _ = fmt.Fprintln(stderr, "bsecret:", termsafe.Text(err.Error()))
 		return exitUsage
 	}
-	g := &global{cfg: cfg, verbose: *verbose, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv, terminal: isTerminal(stdout)}
+	g := &global{cfg: cfg, takeLease: *takeLease, verbose: *verbose, stdin: stdin, stdout: stdout, stderr: stderr, getenv: getenv, terminal: isTerminal(stdout)}
 	err = cmd(ctx, g, rest[1:])
 	var ee *exitError
 	var check *vread.Failure

@@ -217,6 +217,9 @@ func (g *global) enrollRequest(ctx context.Context, args []string) error {
 	}
 	// The request is written into the home, so it takes the home like any
 	// other command that writes there: one at a time, on one host.
+	if !g.hasHome() {
+		return g.noHome()
+	}
 	unlock, err := g.lockHome()
 	if err != nil {
 		return err
@@ -399,7 +402,17 @@ func (g *global) enrollWait(ctx context.Context, args []string) error {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return fmt.Errorf("%s: %w", enrollFile, err)
 	}
+	// Opening the wallet may write the home (it renames a pool file of an
+	// older name), so it is done under the home's lock. The lock is let go
+	// once the wallet is open: the wait only signs and reads the hosts, and
+	// holding the home for its whole length would refuse every other
+	// command for minutes.
+	unlock, err := g.lockHome()
+	if err != nil {
+		return err
+	}
 	e, err := g.openWallet()
+	unlock()
 	if err != nil {
 		return err
 	}

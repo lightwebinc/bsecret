@@ -1228,7 +1228,23 @@ func TestEnrollRequestAndInitTakeTheLock(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, enrollFile)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("enroll request wrote %s while the home was held: %v", enrollFile, err)
 	}
+	// enroll wait opens the wallet, which may rename a pool file, so it is
+	// refused on a held home too.
+	if err := os.WriteFile(filepath.Join(home, enrollFile), []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.want(h.run("alice", "", "enroll", "wait", "-timeout", "0"), exitUsage, "another bsecret command is using the home")
+	if err := os.Remove(filepath.Join(home, enrollFile)); err != nil {
+		t.Fatal(err)
+	}
 	unlock()
+
+	// No home: the answer every command that needs one gives, and nothing
+	// is made.
+	h.want(h.run("nobody", "", "enroll", "request"), exitUsage, "run `bsecret init`")
+	if _, err := os.Stat(filepath.Join(h.dir, "nobody")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("enroll request with no home made %s: %v", filepath.Join(h.dir, "nobody"), err)
+	}
 
 	fresh := filepath.Join(h.dir, "fresh")
 	if err := os.MkdirAll(fresh, 0o700); err != nil {

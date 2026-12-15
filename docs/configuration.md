@@ -320,7 +320,7 @@ at `/var/lib/bsecret-content`. Licenses are in `/usr/share/doc/bsecret/`.
 
 ```console
 $ docker run --rm -v bsecret-home:/home/nonroot/.bsecret \
-    -e BSECRET_NETWORK=main \
+    -e BSECRET_NETWORK=main -e BSECRET_HOST_ID=owner-1 \
     ghcr.io/lightwebinc/bsecret doctor
 ```
 

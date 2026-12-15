@@ -158,6 +158,11 @@ func (g *global) openWallet() (*homeWallet, error) {
 	return &homeWallet{signer: s, Pool: pool, Wire: strings.TrimPrefix(g.cfg.Wallet, "wire:")}, nil
 }
 
+// noHome is the answer of a command that needs a home where there is none.
+func (g *global) noHome() error {
+	return fmt.Errorf("open the home %s: %w (run `bsecret init`)", g.cfg.Home, os.ErrNotExist)
+}
+
 // lockHome takes the home's lock: one command that spends from the pool or
 // writes the state at a time, on one host. The lease names the host that
 // uses the home; another host is refused until -take-lease.
@@ -188,7 +193,7 @@ type home struct {
 // put back coins that command spent.
 func (g *global) lockedWallet() (*homeWallet, func(), error) {
 	if !g.hasHome() {
-		return nil, nil, fmt.Errorf("open the home %s: %w (run `bsecret init`)", g.cfg.Home, os.ErrNotExist)
+		return nil, nil, g.noHome()
 	}
 	unlock, err := g.lockHome()
 	if err != nil {

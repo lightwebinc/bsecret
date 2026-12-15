@@ -3,7 +3,14 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.10.0 - 2026-12-15
+
+### Upgrading
+
+- A home used from a container needs `BSECRET_HOST_ID` (a value that stays
+  the same across restarts) before the upgrade, then one command with
+  `-take-lease`: a container made again has a new host name and no machine
+  identity, so the lease refuses it otherwise.
 
 ### Added
 
@@ -23,6 +30,9 @@ until 1.0, a minor release may change the configuration.
 
 - bcommon v0.51.0 (was v0.50.0), for its `homelock` package. Its
   `resolve.IsPublic` also counts more reserved IPv6 prefixes as not public.
+- borg v0.12.2 (was v0.12.1): Go 1.27.5 and dependency updates
+  (golang.org/x/net security fix), no change to what borg answers. The
+  release gate refuses a borg pin below the one overlay-engine requires.
 
 ## 0.9.1 - 2026-12-09
 

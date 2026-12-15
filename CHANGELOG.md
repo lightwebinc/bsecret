@@ -13,7 +13,11 @@ until 1.0, a minor release may change the configuration.
   until it is run once with `-take-lease`. A container sets `host_id`
   (`-host-id`, `BSECRET_HOST_ID`), a value that stays the same across
   restarts: a container made again without one (a Kubernetes pod, for
-  example) is refused the home it used before.
+  example) is refused the home it used before. A `host_id` read from a
+  config file inside the home is refused: that file moves with the home.
+  The quickstart compose file and the image smoke test name a host id.
+- `enroll request` takes the home's lock, as every command that writes into
+  the home does, and `init -from` takes it before it copies the identity in.
 
 ### Changed
 

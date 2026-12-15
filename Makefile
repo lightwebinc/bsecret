@@ -191,7 +191,7 @@ docker-build-host:
 docker-smoke: docker-build
 	@set -eu; img=$(IMAGE):$(VERSION); id=bsecret-smoke-$$$$; \
 	docker volume create $$id-home >/dev/null; trap 'docker volume rm -f $$id-home >/dev/null' EXIT; \
-	run() { docker run --rm --network none -v $$id-home:/home/nonroot/.bsecret $$img "$$@"; }; \
+	run() { docker run --rm --network none -e BSECRET_HOST_ID=smoke -v $$id-home:/home/nonroot/.bsecret $$img "$$@"; }; \
 	echo "== -version"; out=$$(run -version); echo "$$out"; \
 	[ "$$out" = "bsecret $(VERSION)" ] || { echo "docker-smoke: want bsecret $(VERSION)"; exit 1; }; \
 	echo "== help"; run help | head -1; \

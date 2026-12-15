@@ -1176,3 +1176,71 @@ func TestHomeLease(t *testing.T) {
 	h.env["BSECRET_HOST_ID"] = "instance-a"
 	h.must("alice", "get", "db/password")
 }
+
+// TestHostIDNotInTheHome: a host_id in the home's own config file is
+// refused, naming the variable and the flag; the same key in a config file
+// outside the home, or in the environment, is taken.
+func TestHostIDNotInTheHome(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.vault()
+	h.put("db/password", "one")
+	home := filepath.Join(h.dir, "alice")
+	if err := os.WriteFile(filepath.Join(home, "config"), []byte("host_id = instance-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r := h.run("alice", "", "get", "db/password")
+	for _, want := range []string{"host_id is set in", "inside the home", "BSECRET_HOST_ID", "-host-id"} {
+		if r.code != exitUsage || !strings.Contains(r.stderr, want) {
+			t.Fatalf("host_id in the home's config: exit %d, want %q\n%s", r.code, want, r.stderr)
+		}
+	}
+	// The environment or the flag overrides the file, so the file's value
+	// is not the one used, and the command goes on.
+	h.env["BSECRET_HOST_ID"] = "instance-a"
+	h.must("alice", "-take-lease", "get", "db/password")
+	delete(h.env, "BSECRET_HOST_ID")
+	h.must("alice", "-host-id", "instance-a", "get", "db/password")
+	h.want(h.run("alice", "", "get", "db/password"), exitUsage, "inside the home")
+	if err := os.Remove(filepath.Join(home, "config")); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "config")
+	if err := os.WriteFile(outside, []byte("host_id = instance-a\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.must("alice", "-config", outside, "get", "db/password")
+}
+
+// TestEnrollRequestAndInitTakeTheLock: enroll request writes into the home
+// and init -from copies a key into it, so each is refused while another
+// command holds the home, before it writes anything.
+func TestEnrollRequestAndInitTakeTheLock(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.vault()
+	home := filepath.Join(h.dir, "alice")
+	unlock, err := homelock.Lock(context.Background(), home, homelock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.want(h.run("alice", "", "enroll", "request"), exitUsage, "another bsecret command is using the home")
+	if _, err := os.Stat(filepath.Join(home, enrollFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("enroll request wrote %s while the home was held: %v", enrollFile, err)
+	}
+	unlock()
+
+	fresh := filepath.Join(h.dir, "fresh")
+	if err := os.MkdirAll(fresh, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err = homelock.Lock(context.Background(), fresh, homelock.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	h.want(h.run("fresh", "", "init", "-from", filepath.Join(home, "identity.json")), exitUsage, "another bsecret command is using the home")
+	if _, err := os.Stat(filepath.Join(fresh, "identity.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("init -from copied the identity while the home was held: %v", err)
+	}
+}

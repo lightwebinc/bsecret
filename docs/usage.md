@@ -210,7 +210,8 @@ host name each time it is made), sets `host_id` (`-host-id`,
 in the environment, with the flag, or in a config file kept outside the
 home, never in the home's own `config`: that file moves with the home, so
 every host that picked the home up would read as the same host and the
-lease would refuse none of them. A lease taken under a `host_id` is that
+lease would refuse none of them; a `host_id` read from a config file
+inside the home is refused (exit 2). A lease taken under a `host_id` is that
 identity's alone, so the first run with a new or changed `host_id` takes
 the lease with `-take-lease`.
 

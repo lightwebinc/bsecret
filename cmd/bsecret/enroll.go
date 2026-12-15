@@ -215,6 +215,13 @@ func (g *global) enrollRequest(ctx context.Context, args []string) error {
 	} else if len(pos) > 0 {
 		return usage("enroll request takes no arguments")
 	}
+	// The request is written into the home, so it takes the home like any
+	// other command that writes there: one at a time, on one host.
+	unlock, err := g.lockHome()
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	e, err := g.openWallet()
 	if err != nil {
 		return err

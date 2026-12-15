@@ -95,6 +95,9 @@ type Config struct {
 	// no lasting identity of its own (a container): a value that stays the
 	// same across restarts. Empty uses what the system reports.
 	HostID string
+	// hostIDFile is the config file HostID was read from, when neither the
+	// environment nor a flag set it (CheckHostID).
+	hostIDFile string
 	// Hosts are the overlay hosts of the crypt a reader asks. In mode
 	// unicast they are every host a publisher submits to; in mode plane
 	// mined objects also go to each of them directly.
@@ -294,12 +297,43 @@ func Load(path string, getenv func(string) string) (Config, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return c, err
 	}
+	fileHostID := vals["host_id"] != ""
 	for _, k := range Keys {
 		if v := getenv("BSECRET_" + strings.ToUpper(k)); v != "" {
 			vals[k] = v
 		}
 	}
-	return c.Apply(vals)
+	c, err := c.Apply(vals)
+	if err == nil && fileHostID && getenv("BSECRET_HOST_ID") == "" {
+		c.hostIDFile = path
+	}
+	return c, err
+}
+
+// CheckHostID refuses a host_id read from a config file inside the home.
+// That file moves with the home to whichever host picks it up, so every
+// such host would name itself the same and the home's lease would refuse
+// none of them. Call it once the home is resolved.
+func (c Config) CheckHostID() error {
+	if c.hostIDFile == "" {
+		return nil
+	}
+	home, err1 := filepath.Abs(c.Home)
+	dir, err2 := filepath.Abs(filepath.Dir(c.hostIDFile))
+	if err1 != nil || err2 != nil {
+		return nil
+	}
+	if r, err := filepath.EvalSymlinks(home); err == nil {
+		home = r
+	}
+	if r, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = r
+	}
+	rel, err := filepath.Rel(home, dir)
+	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return nil
+	}
+	return fmt.Errorf("config: host_id is set in %s, inside the home %s. That file moves with the home, so every host that picks the home up would name itself the same and the home's lease would refuse none of them. Set it in the environment (BSECRET_HOST_ID), with -host-id, or in a config file kept outside the home (-config), and remove it from this file", c.hostIDFile, c.Home)
 }
 
 // IsKeyHex reports whether s is an identity key that may own a vault or be
@@ -434,7 +468,7 @@ func (c Config) Apply(vals map[string]string) (Config, error) {
 		case "home":
 			c.Home = v
 		case "host_id":
-			c.HostID = v
+			c.HostID, c.hostIDFile = v, ""
 		case "hosts":
 			c.Hosts = list(v)
 			if len(c.Hosts) > limits.MaxHosts {

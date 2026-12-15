@@ -723,14 +723,8 @@ func cmdInit(_ context.Context, g *global, args []string) error {
 	if *borg != "" {
 		*from = filepath.Join(*borg, "identity.json")
 	}
-	if *from != "" {
-		if err := adoptIdentity(g.cfg.Home, *from); err != nil {
-			return err
-		}
-		_, _ = fmt.Fprintln(g.stdout, "created", g.cfg.Home, "around the identity in", *from)
-	}
-	// The lock is taken before the wallet is made or opened: a home that
-	// exists may be in use.
+	// The lock is taken before the identity is copied in and before the
+	// wallet is made or opened: a home that exists may be in use.
 	if err := os.MkdirAll(g.cfg.Home, 0o700); err != nil {
 		return err
 	}
@@ -739,6 +733,12 @@ func cmdInit(_ context.Context, g *global, args []string) error {
 		return err
 	}
 	defer unlock()
+	if *from != "" {
+		if err := adoptIdentity(g.cfg.Home, *from); err != nil {
+			return err
+		}
+		_, _ = fmt.Fprintln(g.stdout, "created", g.cfg.Home, "around the identity in", *from)
+	}
 	if g.cfg.Wallet != "" && g.cfg.Wallet != config.WalletEmbedded {
 		return g.initWallet()
 	}

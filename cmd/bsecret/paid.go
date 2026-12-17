@@ -200,8 +200,10 @@ func (g *global) hostAccepted(h *home, tx *transaction.Transaction) {
 //     knows (in a mempool or mined), left this process: its coins are the
 //     host's to spend, now or when its payee settles. The wallet is asked
 //     to send it (sendWith), which is also how it learns the coins are
-//     spent. Its record is closed once the wallet has sent it or holds it
-//     no longer, and kept open for the next run when the send fails.
+//     spent. The wallet's answer is read by its status for the payment
+//     (purse.Send), not by the absence of an error. Its record is closed
+//     once the wallet has sent it, or answers that it cannot send it
+//     while the chain has it, and kept open for the next run otherwise.
 //   - Only a payment the host never accepted and the chain does not know
 //     is let go (abort), so its coins are the wallet's again.
 //   - One never accepted that the chain cannot be asked about stays open:
@@ -226,13 +228,20 @@ func (g *global) recoverOpen(ctx context.Context, h *home, w wallet.Interface, e
 			if asked && known {
 				why = "it is on chain: the host broadcast it"
 			}
-			no := false
-			_, serr := w.CreateAction(ctx, wallet.CreateActionArgs{
-				Description: "Send an accepted payment",
-				Labels:      []string{purse.Label},
-				Options:     &wallet.CreateActionOptions{SendWith: []chainhash.Hash{*id}, AcceptDelayedBroadcast: &no},
-			}, g.cfg.Originator)
-			if serr != nil && !walletForgot(serr) {
+			_, serr := purse.Send(ctx, w, g.cfg.Originator, *id)
+			gone := false
+			switch {
+			case serr == nil:
+			case walletForgot(serr):
+				gone = true
+			case errors.Is(serr, purse.ErrSendFailed) && asked && known:
+				// The wallet has nothing it can send for it, and the chain has
+				// the payment: there is nothing left to do.
+				gone = true
+			case errors.Is(serr, purse.ErrSendFailed):
+				g.say("payment %s, left open by a run that stopped: %s, and the wallet answers that it cannot send it (it holds it no longer, or the network refused it). It is kept open and asked again at the next priced question; its record closes once the chain knows it. If the host never broadcasts it, let it go in the wallet (label %q) and remove it from openPayments in the home's state.json", vread.Short(o.Txid), why, purse.Label)
+				continue
+			default:
 				g.say("payment %s, left open by a run that stopped: %s, and the wallet did not send it (%s); it is kept open and sent again at the next priced question", vread.Short(o.Txid), why, firstLine(serr.Error()))
 				continue
 			}
@@ -241,7 +250,7 @@ func (g *global) recoverOpen(ctx context.Context, h *home, w wallet.Interface, e
 					g.say("payment %s: its record could not be closed: %v", vread.Short(o.Txid), err)
 				}
 			}
-			if serr != nil {
+			if gone {
 				g.say("payment %s, left open by a run that stopped: %s, and the wallet holds it unsent no longer", vread.Short(o.Txid), why)
 				continue
 			}
@@ -260,9 +269,12 @@ func (g *global) recoverOpen(ctx context.Context, h *home, w wallet.Interface, e
 	}
 }
 
-// walletForgot reports a wallet's answer that it holds no unsent action
+// walletForgot reports a wallet's error that it holds no unsent action
 // for a payment: it sent it already, or took it from the chain. Nothing is
-// left to send, so the payment's record is closed.
+// left to send, so the payment's record is closed. This reads wallets that
+// say so by an error (go-wallet-toolbox: "transaction status not found").
+// A wallet-toolbox wallet in TypeScript (BSV Desktop) returns no error and
+// the status "failed", which purse.Send reports as ErrSendFailed.
 func walletForgot(err error) bool {
 	s := strings.ToLower(err.Error())
 	for _, w := range []string{"not found", "unknown reference", "no such action", "already sent", "already broadcast"} {

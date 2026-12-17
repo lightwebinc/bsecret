@@ -43,6 +43,9 @@ type deskWallet struct {
 	sent     []string
 	aborted  int
 	failSend bool
+	// failStatus makes the next sendWith answer the status "failed" with
+	// no error, and send nothing.
+	failStatus bool
 }
 
 func (h *harness) deskWallet(keyholder string) (*deskWallet, string) {
@@ -88,7 +91,15 @@ func (d *deskWallet) CreateAction(_ context.Context, args wallet.CreateActionArg
 			d.failSend = false
 			return nil, errors.New("desk: broadcast failed")
 		}
+		res := &wallet.CreateActionResult{}
 		for _, id := range args.Options.SendWith {
+			if d.failStatus {
+				// As BSV Desktop answers a send it cannot make: no error.
+				d.failStatus = false
+				res.SendWithResults = append(res.SendWithResults, wallet.SendWithResult{Txid: id, Status: wallet.ActionResultStatusFailed})
+				continue
+			}
+			res.SendWithResults = append(res.SendWithResults, wallet.SendWithResult{Txid: id, Status: wallet.ActionResultStatusUnproven})
 			for ref, tx := range d.held {
 				if *tx.TxID() == id {
 					if err := d.chain.Send(tx); err != nil {
@@ -99,7 +110,7 @@ func (d *deskWallet) CreateAction(_ context.Context, args wallet.CreateActionArg
 				}
 			}
 		}
-		return &wallet.CreateActionResult{}, nil
+		return res, nil
 	}
 	if len(args.Outputs) != 1 || len(d.coins) == 0 || args.Options == nil || args.Options.SignAndProcess == nil || *args.Options.SignAndProcess {
 		return nil, errors.New("desk: one output, unsigned, while coin lasts")
@@ -218,22 +229,29 @@ func TestPricedQuestionPaidByTheHomesOwnWallet(t *testing.T) {
 	failNext()
 	r = h.must("desk", own("history", "db/password")...)
 	check("a resend that failed", r, 1, 2, 0, "kept open and sent again")
+	// So does one the wallet answers "failed" for with no error, as BSV
+	// Desktop does: it is not taken for sent.
+	desk.mu.Lock()
+	desk.failStatus = true
+	desk.mu.Unlock()
 	r = h.must("desk", own("history", "db/password")...)
-	check("an accepted payment sent again", r, 0, 4, 0, "the host accepted it, and the wallet sent it")
+	check("a resend answered failed", r, 1, 3, 0, "answers that it cannot send it")
+	r = h.must("desk", own("history", "db/password")...)
+	check("an accepted payment sent again", r, 0, 5, 0, "the host accepted it, and the wallet sent it")
 
 	// A payment no host accepted (a run stopped before any answer) that
 	// the chain does not know is let go: its coins are the wallet's again.
 	ref, txid := desk.leftOpen(t, false)
 	h.addOpen("desk", ref, txid)
 	r = h.must("desk", own("history", "db/password")...)
-	check("a payment never accepted", r, 0, 5, 1, "never accepted by a host and unknown to the chain, is let go")
+	check("a payment never accepted", r, 0, 6, 1, "never accepted by a host and unknown to the chain, is let go")
 
 	// One no host accepted that the chain knows all the same was
 	// broadcast: it is sent, not let go.
 	ref, txid = desk.leftOpen(t, true)
 	h.addOpen("desk", ref, txid)
 	r = h.must("desk", own("history", "db/password")...)
-	check("a payment the chain knows", r, 0, 7, 1, "it is on chain")
+	check("a payment the chain knows", r, 0, 8, 1, "it is on chain")
 }
 
 // leftOpen makes a payment the wallet holds unsent, as a run that stopped

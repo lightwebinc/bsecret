@@ -14,6 +14,7 @@ import (
 	"time"
 
 	clients "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	"github.com/bsv-blockchain/go-sdk/wallet"
@@ -180,6 +181,80 @@ func (g *global) payWay(ctx context.Context, h *home, hc chaintracker.ChainTrack
 	}, nil
 }
 
+// recoverOpen settles each payment a run that stopped left open in the
+// wallet. A payment the chain knows (in a mempool or mined) left this
+// process: the host had it and broadcast it, so the coins it spends are
+// spent, and the wallet is asked to send it again (sendWith), which is how
+// it learns so; its record is closed either way. Only a payment the chain
+// does not know is let go (abort), so its coins are the wallet's again.
+// One the chain cannot be asked about stays open for the next priced
+// question: letting it go could hand the wallet coins a host's broadcast
+// spends.
+func (g *global) recoverOpen(ctx context.Context, h *home, w wallet.Interface, ext *purse.External, chain nodeapi.Chain) {
+	for _, o := range slices.Clone(h.st.OpenPayments) {
+		ref, err := hex.DecodeString(o.Reference)
+		if err != nil || o.Txid == "" {
+			g.say("payment %s, left open in the wallet by a run that stopped, has a broken record and is kept: let it go in the wallet by hand (label %q)", vread.Short(o.Txid), purse.Label)
+			continue
+		}
+		if chain == nil {
+			g.say("payment %s, left open in the wallet by a run that stopped, is kept open: with no chain view (config key chain) there is no telling whether the host broadcast it", vread.Short(o.Txid))
+			continue
+		}
+		known, err := knownOnChain(ctx, chain, o.Txid)
+		if err != nil {
+			g.say("payment %s, left open in the wallet by a run that stopped, is kept open: the chain view did not say whether it knows it (%s); asked again at the next priced question", vread.Short(o.Txid), firstLine(err.Error()))
+			continue
+		}
+		if known {
+			id, herr := chainhash.NewHashFromHex(o.Txid)
+			if herr == nil {
+				no := false
+				_, herr = w.CreateAction(ctx, wallet.CreateActionArgs{
+					Description: "Send an accepted payment",
+					Labels:      []string{purse.Label},
+					Options:     &wallet.CreateActionOptions{SendWith: []chainhash.Hash{*id}, AcceptDelayedBroadcast: &no},
+				}, g.cfg.Originator)
+			}
+			if h.st.OpenPayment(o.Reference, "", false) {
+				if err := h.st.Save(); err != nil {
+					g.say("payment %s: its record could not be closed: %v", vread.Short(o.Txid), err)
+				}
+			}
+			if herr != nil {
+				g.say("payment %s, left open by a run that stopped, is on chain: the host broadcast it; the wallet did not take it again (%s) and learns of it when it mines", vread.Short(o.Txid), firstLine(herr.Error()))
+				continue
+			}
+			g.say("payment %s, left open by a run that stopped, is on chain: the host broadcast it, and the wallet sent it again", vread.Short(o.Txid))
+			continue
+		}
+		if err := ext.Abort(ctx, ref); err != nil {
+			g.say("payment %s, left open in the wallet by a run that stopped, is not let go (%s): asked again at the next priced question", vread.Short(o.Txid), firstLine(err.Error()))
+			continue
+		}
+		g.say("payment %s, left open in the wallet by a run that stopped and unknown to the chain, is let go: the coins it held are the wallet's again", vread.Short(o.Txid))
+	}
+}
+
+// knownOnChain reports whether the chain view holds txid, in a mempool or
+// mined: its own answer where it has one, else whether it serves the
+// transaction.
+func knownOnChain(ctx context.Context, c nodeapi.Chain, txid string) (bool, error) {
+	if k, ok := c.(nodeapi.KnownSource); ok {
+		if known, err := k.Known(ctx, txid); err == nil {
+			return known, nil
+		}
+	}
+	_, err := c.TxRaw(ctx, txid)
+	switch {
+	case err == nil:
+		return true, nil
+	case nodeapi.IsNotFound(err):
+		return false, nil
+	}
+	return false, err
+}
+
 // payTimeout bounds a call to the home's own wallet for a payment: a
 // desktop wallet waits on its user to approve the spend.
 const payTimeout = 5 * time.Minute
@@ -215,34 +290,33 @@ func (g *global) externalWay(ctx context.Context, h *home, maxSats uint64) (*pay
 			}
 			return nil
 		}}
-	for _, o := range slices.Clone(h.st.OpenPayments) {
-		ref, err := hex.DecodeString(o.Reference)
-		if err == nil {
-			err = ext.Abort(ctx, ref)
-		}
-		if err != nil {
-			g.say("payment %s, left open in the wallet by a run that stopped, is not let go (%s): asked again at the next priced question", vread.Short(o.Txid), firstLine(err.Error()))
-			continue
-		}
-		g.say("payment %s, left open in the wallet by a run that stopped, is let go: the coins it held are the wallet's again", vread.Short(o.Txid))
-	}
 	var chain nodeapi.Chain
 	if g.cfg.Chain != "" {
 		if c, err := g.chainView(); err == nil {
 			chain = c
 		}
 	}
+	g.recoverOpen(ctx, h, w, ext, chain)
 	return &payWay{
 		w: ext,
 		keep: func(res *wallet.CreateActionResult) (*transaction.Transaction, error) {
+			var kerr error
+			var tx *transaction.Transaction
 			if res == nil || len(res.Tx) == 0 {
-				return nil, purse.ErrNoTransaction
+				kerr = purse.ErrNoTransaction
+			} else if _, tx, _, kerr = guard.ParseBEEF(res.Tx, guard.DefaultBound); kerr != nil || tx == nil {
+				kerr = fmt.Errorf("the wallet's payment is not a BEEF with its subject: %v", kerr)
 			}
-			_, tx, _, err := guard.ParseBEEF(res.Tx, guard.DefaultBound)
-			if err != nil || tx == nil {
-				return nil, fmt.Errorf("the wallet's payment is not a BEEF with its subject: %v", err)
+			if kerr == nil {
+				return tx, nil
 			}
-			return tx, nil
+			// It is not returned to the SDK, so no host has it: let it go
+			// now rather than leave its coins reserved until the next
+			// priced question.
+			if rerr := ext.RefundContext(ctx); rerr != nil {
+				g.say("the wallet's payment was not used, and it was not let go (%s): it is let go at the next priced question", firstLine(rerr.Error()))
+			}
+			return nil, kerr
 		},
 		// The wallet sends it (sendWith) and tracks it and its change.
 		send: func(ctx context.Context, _ *transaction.Transaction) error {

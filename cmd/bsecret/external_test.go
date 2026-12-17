@@ -62,7 +62,7 @@ func (h *harness) deskWallet(keyholder string) (*deskWallet, string) {
 	for _, id := range h.chain.Txids() {
 		before[id] = true
 	}
-	if _, err := h.chain.Generate(3, a.AddressString); err != nil {
+	if _, err := h.chain.Generate(6, a.AddressString); err != nil {
 		h.t.Fatal(err)
 	}
 	d := &deskWallet{Interface: e, chain: h.chain, key: k, held: map[string]*transaction.Transaction{}}
@@ -164,7 +164,8 @@ func (d *deskWallet) counts() (sent, held, aborted int) {
 // A home whose key is in a wallet of its own asks a priced question and
 // the wallet pays it: the payment is made unsent, handed to the host, then
 // sent by the wallet. One the wallet failed to send stays open in the
-// home's state, and the next priced question lets it go.
+// home's state; the next priced question sends it again when the chain
+// knows it (the host broadcast it), and lets it go only when it does not.
 func TestPricedQuestionPaidByTheHomesOwnWallet(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -188,17 +189,36 @@ func TestPricedQuestionPaidByTheHomesOwnWallet(t *testing.T) {
 	h.want(h.run("desk", "", own("history", "db/password", "-max-sats", "4")...), exitUsage, "-max-sats")
 
 	// The wallet does not send it: the payment stays open in the home.
-	desk.mu.Lock()
-	desk.failSend = true
-	desk.mu.Unlock()
+	failNext := func() {
+		desk.mu.Lock()
+		desk.failSend = true
+		desk.mu.Unlock()
+	}
+	failNext()
 	r = h.must("desk", own("history", "db/password")...)
 	if st := h.state("desk"); len(st.OpenPayments) != 1 || !strings.Contains(r.stderr, "not broadcast from here") {
 		t.Fatalf("a payment the wallet did not send: %d open\n%s", len(st.OpenPayments), r.stderr)
 	}
-	// The next priced question lets it go, and pays again.
+	// The host's payee settles, which broadcasts it: the chain knows it, so
+	// the next priced question sends it again through the wallet and lets
+	// nothing go (its coins are spent on chain).
+	h.must("payee", "payee", "settle", h.file("ledger-1.jsonl", string(h.paid.Ledger())))
 	r = h.must("desk", own("history", "db/password")...)
 	sent, held, aborted := desk.counts()
-	if st := h.state("desk"); len(st.OpenPayments) != 0 || aborted != 1 || held != 0 || sent != 2 || !strings.Contains(r.stderr, "is let go") {
+	if st := h.state("desk"); len(st.OpenPayments) != 0 || aborted != 0 || held != 0 || sent != 3 || !strings.Contains(r.stderr, "is on chain") {
+		t.Fatalf("an open payment the host broadcast: %d open, sent %d held %d aborted %d\n%s", len(st.OpenPayments), sent, held, aborted, r.stderr)
+	}
+
+	// Not sent and not broadcast: the chain does not know it, so the next
+	// priced question lets it go, and pays again.
+	failNext()
+	h.must("desk", own("history", "db/password")...)
+	if st := h.state("desk"); len(st.OpenPayments) != 1 {
+		t.Fatalf("a second payment the wallet did not send: %d open", len(st.OpenPayments))
+	}
+	r = h.must("desk", own("history", "db/password")...)
+	sent, held, aborted = desk.counts()
+	if st := h.state("desk"); len(st.OpenPayments) != 0 || aborted != 1 || held != 0 || sent != 4 || !strings.Contains(r.stderr, "unknown to the chain, is let go") {
 		t.Fatalf("recovery: %d open, sent %d held %d aborted %d\n%s", len(st.OpenPayments), sent, held, aborted, r.stderr)
 	}
 }

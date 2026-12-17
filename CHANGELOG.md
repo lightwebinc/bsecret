@@ -13,7 +13,10 @@ until 1.0, a minor release may change the configuration.
   bsecret bounds the payment and the fee, and has the wallet send it
   once the host has had it. Such a question was refused before. A
   payment a run that stopped left open in the wallet is recorded in the
-  home (`openPayments`) and let go at the next priced question.
+  home (`openPayments`). The next priced question sends it again when
+  the chain view knows it (the host broadcast it), and lets it go only
+  when the chain does not know it. A payment the wallet made that
+  bsecret cannot use is let go in the same run.
 - `wallet = wire:json+http://127.0.0.1:PORT` reaches a desktop wallet's
   JSON interface (BSV Desktop) as well as the wallet wire.
 

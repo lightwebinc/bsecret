@@ -262,11 +262,27 @@ picks the coins, pays the fee and keeps the change, and bsecret holds it
 to one P2PKH output of at most `-max-sats` and a fee of at most 1000
 satoshis. The wallet makes the payment signed and unsent; once the host
 has had it, bsecret has the wallet send it. Between the two the home
-records the payment as open (`openPayments` in `state.json`): a payment a
+records the payment as open (`openPayments` in `state.json`). A payment a
 run that stopped left open holds the wallet's coins, and the next priced
-question lets it go so the coins are the wallet's again. A desktop wallet
-asks its user to approve each payment, and bsecret waits up to five
-minutes for the answer.
+question settles it by asking the chain view (config key `chain`):
+
+| The chain view | The next priced question |
+| --- | --- |
+| knows the payment (in a mempool or mined): the host broadcast it | has the wallet send it again, so the wallet learns its coins are spent, and closes the record |
+| does not know it | lets it go in the wallet (abort): its coins are the wallet's again |
+| cannot be asked, or there is none | keeps it open and asks again next time |
+
+A payment is never let go while the chain may hold it: that would hand
+the wallet coins a host's broadcast spends.
+
+A desktop wallet asks its user to approve each payment, and bsecret waits
+up to five minutes for the answer. The record is written once the wallet
+has answered, so a run that stops while the wallet waits for approval
+(SIGKILL, power loss, or a stop the wallet does not see before it makes
+the payment), or between its answer and the record, can leave a payment
+the wallet holds and `openPayments` does not name. It shows in the
+wallet's list of actions under the label `purse payment`: let it go there
+by hand.
 
 `payee settle` still needs an embedded wallet: it takes payments into the
 home's own pool (a payee's key is the host's, and the host holds it as a

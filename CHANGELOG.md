@@ -3,6 +3,18 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## 0.11.1 - 2026-12-17
+
+### Fixed
+
+- A payment left open that the wallet is asked to send is judged by the
+  status the wallet gives it (bcommon `purse.Send`), not by the absence
+  of an error. BSV Desktop answers a send it cannot make with the status
+  `failed` and no error, and such a payment was taken for sent and its
+  record closed. It now stays open unless the chain view knows the
+  payment. The same reading applies to the send that follows a host's
+  answer (bcommon `purse.External`).
+
 ## 0.11.0 - 2026-12-17
 
 ### Added

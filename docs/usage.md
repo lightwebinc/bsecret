@@ -269,9 +269,26 @@ settles it:
 
 | The open payment | The next priced question |
 | --- | --- |
-| was accepted by the host, or the chain view (config key `chain`) knows it | has the wallet send it, and closes the record once the wallet has; if the send fails, the record stays open and it is sent again next time |
+| was accepted by the host, or the chain view (config key `chain`) knows it | has the wallet send it, and closes the record once the wallet has; if the send fails, the record stays open and it is sent again next time (see below) |
 | was never accepted, and the chain view does not know it | lets it go in the wallet (abort): its coins are the wallet's again |
 | was never accepted, and the chain view cannot be asked, or there is none | keeps it open and asks again next time |
+
+The wallet's answer to a send is read by the status it gives the payment,
+not by the absence of an error: BSV Desktop answers a send it cannot make
+with the status `failed` and no error.
+
+| The wallet answers | The record |
+| --- | --- |
+| `unproven` (sent now, or before) or `sending` (queued) | closes |
+| `failed`, and the chain view knows the payment | closes: the wallet has nothing to send, and the payment is on chain |
+| `failed`, and the chain view does not know it or cannot be asked | stays open; each priced question asks again and prints one line |
+| an error that says the wallet has no such transaction | closes |
+| any other error, or no result for the payment | stays open and is sent again next time |
+
+A record that stays open on `failed` closes by itself once the chain view
+knows the payment (the host's payee broadcast it). If that never happens,
+let the action go in the wallet (it carries the label `purse payment`) and
+remove its entry from `openPayments` in the home's `state.json`.
 
 A payment the host accepted is never let go, whatever the chain shows: a
 host with no settlement leg holds it, and its payee broadcasts it later.

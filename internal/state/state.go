@@ -104,6 +104,13 @@ type State struct {
 	// next payment may spend the change of one, and then carries it.
 	Payments []Payment `json:"payments,omitempty"`
 
+	// OpenPayments are the payments a wallet of the home's own made for a
+	// priced question and holds unsent (purse.External): recorded before
+	// the payment is handed to the host, and closed once the wallet sends
+	// or lets it go. One still here when a command starts was left by a
+	// run that stopped, and holds the wallet's coins until it is let go.
+	OpenPayments []OpenPayment `json:"openPayments,omitempty"`
+
 	// Book is what payee settle did for this identity as a host's payee:
 	// the payments it settled ("settled") and those the network refused
 	// for good ("unsettleable").
@@ -430,6 +437,28 @@ type Payment struct {
 	// Beef is the payment as Atomic BEEF, hex, with its ancestry back to
 	// each proof.
 	Beef string `json:"beef"`
+}
+
+// OpenPayment is a payment a wallet of the home's own holds unsent: the
+// wallet's reference for the action, hex, and its txid.
+type OpenPayment struct {
+	Reference string `json:"reference"`
+	Txid      string `json:"txid,omitempty"`
+}
+
+// OpenPayment records a payment the wallet holds unsent (open), or closes
+// its record (not open). It reports whether the state changed.
+func (s *State) OpenPayment(reference, txid string, open bool) bool {
+	i := slices.IndexFunc(s.OpenPayments, func(o OpenPayment) bool { return o.Reference == reference })
+	switch {
+	case open && i < 0:
+		s.OpenPayments = append(s.OpenPayments, OpenPayment{Reference: reference, Txid: txid})
+	case !open && i >= 0:
+		s.OpenPayments = slices.Delete(s.OpenPayments, i, i+1)
+	default:
+		return false
+	}
+	return true
 }
 
 // PaymentOf finds an unmined payment of this identity's.

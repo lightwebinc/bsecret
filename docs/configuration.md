@@ -78,7 +78,7 @@ services and no defaults.
 | `timeout` | `15s` | bounds each request; `1s` to `5m` |
 | `tree_count` | `32` | outputs of a new secret tree, 1 to 1000 |
 | `vault` | none | the vault a command uses: its identifier, or its display name when that names one vault |
-| `wallet` | `embedded` | where the identity key is held: `embedded` (`identity.json` in the home) or `wire:<URL>`, a BRC-100 wallet reached over the wallet wire at a loopback URL: a hardware module's endpoint, or a remote signer's tunnel ([usage.md](usage.md#the-identity-key-in-a-wallet-of-its-own)) |
+| `wallet` | `embedded` | where the identity key is held: `embedded` (`identity.json` in the home) or `wire:<URL>`, a BRC-100 wallet at a loopback URL: `http://` for the wallet wire (a hardware module's endpoint, or a remote signer's tunnel), `json+http://` for a desktop wallet's JSON interface (BSV Desktop). Such a wallet also pays the home's priced questions ([usage.md](usage.md#the-identity-key-in-a-wallet-of-its-own)) |
 | `woc_key` | none | a WhatsOnChain API key, for a `woc:` chain view |
 | `woc_rate` | `3` | the WhatsOnChain requests a second the chain view paces itself to: 3 is the free tier; raise it to a key's plan |
 

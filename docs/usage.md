@@ -252,12 +252,25 @@ that its permission policy can be set:
 | `encrypt`, `decrypt` | `[2, "bsecret self"]`, a content id | self | the self wrap of every content key, and reading it back |
 | `decrypt` | `[2, "keyed content release"]`, borg's key id | the organization's signer key | opening each epoch's key from borg's wrap to the signer key: the wallet released that wrap, so it opens it from the releaser's side, and no private key leaves it |
 | `createSignature` | `[1, "bsecret"]`, `enroll` | anyone | a member's join request (`enroll request`) |
+| `createAction`, `signAction`, `abortAction` | label `purse payment` | none | a priced question's payment (below) |
 
-Two things still need an embedded wallet in this version: a priced
-question and `payee settle`, which pay and take through the home's own
-wallet (a priced question needs a funded home, a member's or an auditor's;
-a home with no coin cannot ask one. A payee's key is the host's, and the
-host holds it as a file anyway). And
+A desktop wallet's JSON interface works as well as the wire:
+`wallet = wire:json+http://127.0.0.1:3321` reaches BSV Desktop.
+
+A priced question from such a home is paid by that wallet: the wallet
+picks the coins, pays the fee and keeps the change, and bsecret holds it
+to one P2PKH output of at most `-max-sats` and a fee of at most 1000
+satoshis. The wallet makes the payment signed and unsent; once the host
+has had it, bsecret has the wallet send it. Between the two the home
+records the payment as open (`openPayments` in `state.json`): a payment a
+run that stopped left open holds the wallet's coins, and the next priced
+question lets it go so the coins are the wallet's again. A desktop wallet
+asks its user to approve each payment, and bsecret waits up to five
+minutes for the answer.
+
+`payee settle` still needs an embedded wallet: it takes payments into the
+home's own pool (a payee's key is the host's, and the host holds it as a
+file anyway). And
 borg reads the organization's key from its own home: a key held only by a
 wallet needs borg to sign through one too, so until it does, keep the borg
 home with the wallet, offline between borg commands.

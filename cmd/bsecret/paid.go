@@ -181,59 +181,96 @@ func (g *global) payWay(ctx context.Context, h *home, hc chaintracker.ChainTrack
 	}, nil
 }
 
+// hostAccepted records that the host answered for a payment a wallet of
+// the home's own still holds unsent, before the wallet is asked to send
+// it: from here the payment is the host's to broadcast, whatever the chain
+// shows, and a later run must never let it go.
+func (g *global) hostAccepted(h *home, tx *transaction.Transaction) {
+	if h.st.AcceptOpenPayment(tx.TxID().String()) {
+		if err := h.st.Save(); err != nil {
+			g.say("payment %s: the home could not record that the host accepted it: %v", vread.Short(tx.TxID().String()), err)
+		}
+	}
+}
+
 // recoverOpen settles each payment a run that stopped left open in the
-// wallet. A payment the chain knows (in a mempool or mined) left this
-// process: the host had it and broadcast it, so the coins it spends are
-// spent, and the wallet is asked to send it again (sendWith), which is how
-// it learns so; its record is closed either way. Only a payment the chain
-// does not know is let go (abort), so its coins are the wallet's again.
-// One the chain cannot be asked about stays open for the next priced
-// question: letting it go could hand the wallet coins a host's broadcast
-// spends.
+// wallet.
+//
+//   - A payment the host accepted (it answered for it), or one the chain
+//     knows (in a mempool or mined), left this process: its coins are the
+//     host's to spend, now or when its payee settles. The wallet is asked
+//     to send it (sendWith), which is also how it learns the coins are
+//     spent. Its record is closed once the wallet has sent it or holds it
+//     no longer, and kept open for the next run when the send fails.
+//   - Only a payment the host never accepted and the chain does not know
+//     is let go (abort), so its coins are the wallet's again.
+//   - One never accepted that the chain cannot be asked about stays open:
+//     letting it go could hand the wallet coins a broadcast spends.
 func (g *global) recoverOpen(ctx context.Context, h *home, w wallet.Interface, ext *purse.External, chain nodeapi.Chain) {
 	for _, o := range slices.Clone(h.st.OpenPayments) {
 		ref, err := hex.DecodeString(o.Reference)
-		if err != nil || o.Txid == "" {
+		id, herr := chainhash.NewHashFromHex(o.Txid)
+		if err != nil || herr != nil || o.Txid == "" {
 			g.say("payment %s, left open in the wallet by a run that stopped, has a broken record and is kept: let it go in the wallet by hand (label %q)", vread.Short(o.Txid), purse.Label)
 			continue
 		}
-		if chain == nil {
-			g.say("payment %s, left open in the wallet by a run that stopped, is kept open: with no chain view (config key chain) there is no telling whether the host broadcast it", vread.Short(o.Txid))
-			continue
+		known, asked := false, false
+		var kerr error
+		if chain != nil {
+			known, kerr = knownOnChain(ctx, chain, o.Txid)
+			asked = kerr == nil
 		}
-		known, err := knownOnChain(ctx, chain, o.Txid)
-		if err != nil {
-			g.say("payment %s, left open in the wallet by a run that stopped, is kept open: the chain view did not say whether it knows it (%s); asked again at the next priced question", vread.Short(o.Txid), firstLine(err.Error()))
-			continue
-		}
-		if known {
-			id, herr := chainhash.NewHashFromHex(o.Txid)
-			if herr == nil {
-				no := false
-				_, herr = w.CreateAction(ctx, wallet.CreateActionArgs{
-					Description: "Send an accepted payment",
-					Labels:      []string{purse.Label},
-					Options:     &wallet.CreateActionOptions{SendWith: []chainhash.Hash{*id}, AcceptDelayedBroadcast: &no},
-				}, g.cfg.Originator)
+		switch {
+		case o.Accepted || (asked && known):
+			why := "the host accepted it"
+			if asked && known {
+				why = "it is on chain: the host broadcast it"
+			}
+			no := false
+			_, serr := w.CreateAction(ctx, wallet.CreateActionArgs{
+				Description: "Send an accepted payment",
+				Labels:      []string{purse.Label},
+				Options:     &wallet.CreateActionOptions{SendWith: []chainhash.Hash{*id}, AcceptDelayedBroadcast: &no},
+			}, g.cfg.Originator)
+			if serr != nil && !walletForgot(serr) {
+				g.say("payment %s, left open by a run that stopped: %s, and the wallet did not send it (%s); it is kept open and sent again at the next priced question", vread.Short(o.Txid), why, firstLine(serr.Error()))
+				continue
 			}
 			if h.st.OpenPayment(o.Reference, "", false) {
 				if err := h.st.Save(); err != nil {
 					g.say("payment %s: its record could not be closed: %v", vread.Short(o.Txid), err)
 				}
 			}
-			if herr != nil {
-				g.say("payment %s, left open by a run that stopped, is on chain: the host broadcast it; the wallet did not take it again (%s) and learns of it when it mines", vread.Short(o.Txid), firstLine(herr.Error()))
+			if serr != nil {
+				g.say("payment %s, left open by a run that stopped: %s, and the wallet holds it unsent no longer", vread.Short(o.Txid), why)
 				continue
 			}
-			g.say("payment %s, left open by a run that stopped, is on chain: the host broadcast it, and the wallet sent it again", vread.Short(o.Txid))
-			continue
+			g.say("payment %s, left open by a run that stopped: %s, and the wallet sent it", vread.Short(o.Txid), why)
+		case chain == nil:
+			g.say("payment %s, left open in the wallet by a run that stopped, is kept open: with no chain view (config key chain) there is no telling whether a host broadcast it", vread.Short(o.Txid))
+		case kerr != nil:
+			g.say("payment %s, left open in the wallet by a run that stopped, is kept open: the chain view did not say whether it knows it (%s); asked again at the next priced question", vread.Short(o.Txid), firstLine(kerr.Error()))
+		default:
+			if err := ext.Abort(ctx, ref); err != nil {
+				g.say("payment %s, left open in the wallet by a run that stopped, is not let go (%s): asked again at the next priced question", vread.Short(o.Txid), firstLine(err.Error()))
+				continue
+			}
+			g.say("payment %s, left open in the wallet by a run that stopped, never accepted by a host and unknown to the chain, is let go: the coins it held are the wallet's again", vread.Short(o.Txid))
 		}
-		if err := ext.Abort(ctx, ref); err != nil {
-			g.say("payment %s, left open in the wallet by a run that stopped, is not let go (%s): asked again at the next priced question", vread.Short(o.Txid), firstLine(err.Error()))
-			continue
-		}
-		g.say("payment %s, left open in the wallet by a run that stopped and unknown to the chain, is let go: the coins it held are the wallet's again", vread.Short(o.Txid))
 	}
+}
+
+// walletForgot reports a wallet's answer that it holds no unsent action
+// for a payment: it sent it already, or took it from the chain. Nothing is
+// left to send, so the payment's record is closed.
+func walletForgot(err error) bool {
+	s := strings.ToLower(err.Error())
+	for _, w := range []string{"not found", "unknown reference", "no such action", "already sent", "already broadcast"} {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
 }
 
 // knownOnChain reports whether the chain view holds txid, in a mempool or
@@ -374,6 +411,7 @@ func (g *global) askWithin(ctx context.Context, h *home, hc chaintracker.ChainTr
 	resp, ferr := af.Fetch(ctx, strings.TrimRight(base, "/")+"/lookup", &clients.SimplifiedFetchRequestOptions{
 		Method: http.MethodPost, Headers: map[string]string{"content-type": "application/json"}, Body: body})
 	if once.tx != nil && heldWhy(hw) != "" {
+		g.hostAccepted(h, once.tx)
 		// The host took the payment and holds it for confirmation: once it
 		// is mined, the same payment, sent again, buys the answer.
 		resp, ferr = g.sendHeldAgain(ctx, way, once.tx, hw, resp, ferr, func(payment string) (*http.Response, error) {
@@ -392,6 +430,9 @@ func (g *global) askWithin(ctx context.Context, h *home, hc chaintracker.ChainTr
 		}
 	}
 	answered := ferr == nil && status == http.StatusOK
+	if once.tx != nil && answered {
+		g.hostAccepted(h, once.tx)
+	}
 	switch {
 	case once.tx == nil:
 		// No payment was made: there is nothing to keep.

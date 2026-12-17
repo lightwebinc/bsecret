@@ -444,6 +444,23 @@ type Payment struct {
 type OpenPayment struct {
 	Reference string `json:"reference"`
 	Txid      string `json:"txid,omitempty"`
+	// Accepted is set once the host answered for the payment (the answer,
+	// or a hold for confirmation): the host has it and may broadcast it at
+	// any time, now or when its payee settles, so it is only ever sent,
+	// never let go.
+	Accepted bool `json:"accepted,omitempty"`
+}
+
+// AcceptOpenPayment marks the open payment txid names as accepted by the
+// host. It reports whether the state changed.
+func (s *State) AcceptOpenPayment(txid string) bool {
+	for i := range s.OpenPayments {
+		if s.OpenPayments[i].Txid == txid && !s.OpenPayments[i].Accepted {
+			s.OpenPayments[i].Accepted = true
+			return true
+		}
+	}
+	return false
 }
 
 // OpenPayment records a payment the wallet holds unsent (open), or closes

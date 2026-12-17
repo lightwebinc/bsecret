@@ -262,18 +262,20 @@ picks the coins, pays the fee and keeps the change, and bsecret holds it
 to one P2PKH output of at most `-max-sats` and a fee of at most 1000
 satoshis. The wallet makes the payment signed and unsent; once the host
 has had it, bsecret has the wallet send it. Between the two the home
-records the payment as open (`openPayments` in `state.json`). A payment a
-run that stopped left open holds the wallet's coins, and the next priced
-question settles it by asking the chain view (config key `chain`):
+records the payment as open (`openPayments` in `state.json`), and marks
+it accepted once the host has answered for it. A payment a run that
+stopped left open holds the wallet's coins, and the next priced question
+settles it:
 
-| The chain view | The next priced question |
+| The open payment | The next priced question |
 | --- | --- |
-| knows the payment (in a mempool or mined): the host broadcast it | has the wallet send it again, so the wallet learns its coins are spent, and closes the record |
-| does not know it | lets it go in the wallet (abort): its coins are the wallet's again |
-| cannot be asked, or there is none | keeps it open and asks again next time |
+| was accepted by the host, or the chain view (config key `chain`) knows it | has the wallet send it, and closes the record once the wallet has; if the send fails, the record stays open and it is sent again next time |
+| was never accepted, and the chain view does not know it | lets it go in the wallet (abort): its coins are the wallet's again |
+| was never accepted, and the chain view cannot be asked, or there is none | keeps it open and asks again next time |
 
-A payment is never let go while the chain may hold it: that would hand
-the wallet coins a host's broadcast spends.
+A payment the host accepted is never let go, whatever the chain shows: a
+host with no settlement leg holds it, and its payee broadcasts it later.
+Letting it go would hand the wallet coins that payment spends.
 
 A desktop wallet asks its user to approve each payment, and bsecret waits
 up to five minutes for the answer. The record is written once the wallet

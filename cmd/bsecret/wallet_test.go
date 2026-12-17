@@ -89,6 +89,7 @@ func TestTheOrganizationKeyInAWalletOfItsOwn(t *testing.T) {
 	h.want(h.run("hsm", "", "-wallet", "wire:http://192.0.2.1:3321", "doctor"), exitUsage, "must be loopback")
 	h.want(h.run("other", "", "-wallet", w, "init", "-borg", h.borg.Home), exitUsage, "a home's key is in one place")
 	h.want(h.run("org", "", "-wallet", w, "init"), exitUsage, "holds an embedded key")
-	// The priced classes pay through an embedded wallet.
-	h.want(h.run("hsm", "", "-wallet", w, "-org", org, "history", "db/password", "-at", "http://127.0.0.1:1"), exitUsage, "a wallet of its own")
+	// payee settle takes into an embedded wallet (a priced question is paid
+	// by the wallet: TestPricedQuestionPaidByTheHomesOwnWallet).
+	h.want(h.run("hsm", "", "-wallet", w, "payee", "settle", h.file("ledger.jsonl", "")), exitUsage, "a wallet of its own")
 }

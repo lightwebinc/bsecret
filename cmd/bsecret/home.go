@@ -29,6 +29,7 @@ import (
 	"github.com/lightwebinc/bcommon/feepolicy"
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/homelock"
+	"github.com/lightwebinc/bcommon/jsonwallet"
 	"github.com/lightwebinc/bcommon/mint"
 	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/payee"
@@ -106,7 +107,7 @@ func (g *global) dialWallet(ctx context.Context) (wallet.Interface, *ec.PublicKe
 	if !ok {
 		return nil, nil, usage("wallet %q is neither embedded nor wire:<URL>", termsafe.Abbrev(g.cfg.Wallet))
 	}
-	w, err := wirewallet.Dial(g.cfg.Originator, url, g.cfg.Timeout)
+	w, err := jsonwallet.Open(g.cfg.Originator, url, g.cfg.Timeout)
 	if err != nil {
 		return nil, nil, usage("wallet %s: %v", url, err)
 	}

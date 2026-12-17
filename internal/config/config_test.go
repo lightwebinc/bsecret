@@ -205,3 +205,18 @@ func TestCheckHostID(t *testing.T) {
 		t.Fatalf("a config file outside the home: %v %v", err, c.CheckHostID())
 	}
 }
+
+// The wallet key: the wire or a desktop wallet's JSON interface, loopback
+// either way.
+func TestWalletURLs(t *testing.T) {
+	for _, ok := range []string{"embedded", "wire:http://127.0.0.1:3321", "wire:json+http://127.0.0.1:3321", "wire:http://localhost:3321"} {
+		if c, err := Defaults().Apply(map[string]string{"wallet": ok}); err != nil || c.Wallet != ok {
+			t.Errorf("wallet = %s: %v", ok, err)
+		}
+	}
+	for _, bad := range []string{"json+http://127.0.0.1:3321", "wire:json+http://192.0.2.1:3321", "wire:http://192.0.2.1:3321", "wire:json+ftp://127.0.0.1:1"} {
+		if _, err := Defaults().Apply(map[string]string{"wallet": bad}); err == nil {
+			t.Errorf("wallet = %s applied", bad)
+		}
+	}
+}

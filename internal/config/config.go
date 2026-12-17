@@ -145,7 +145,8 @@ type Config struct {
 	Vault string
 	// Wallet is where the home's identity key is held: "embedded" (the
 	// default, identity.json in the home) or wire:<URL>, a BRC-100 wallet
-	// reached over the wallet wire at a loopback URL.
+	// at a loopback URL: http for the wallet wire, json+http for a desktop
+	// wallet's JSON interface.
 	Wallet string
 	// WoCKey is a WhatsOnChain API key, and WoCRate the requests a second
 	// its plan allows (zero is the free rate, 3).
@@ -534,7 +535,9 @@ func (c Config) Apply(vals map[string]string) (Config, error) {
 				if !ok {
 					return c, fmt.Errorf("config: wallet must be embedded or wire:<URL>, got %q", v)
 				}
-				if werr := wirewallet.CheckURL(url); werr != nil {
+				// json+http is a desktop wallet's JSON interface (BSV
+				// Desktop); plain http is the wallet wire. Loopback either way.
+				if werr := wirewallet.CheckURL(strings.TrimPrefix(url, "json+")); werr != nil {
 					return c, fmt.Errorf("config: wallet %q: %w", v, werr)
 				}
 			}

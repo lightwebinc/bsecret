@@ -5,6 +5,26 @@ until 1.0, a minor release may change the configuration.
 
 ## Unreleased
 
+### Added
+
+- A priced question from a home whose key is in a wallet of its own
+  (`wallet = wire:<URL>`) is paid by that wallet (bcommon
+  `purse.External`): the wallet picks the coins and keeps the change,
+  bsecret bounds the payment and the fee, and has the wallet send it
+  once the host has had it. Such a question was refused before. A
+  payment a run that stopped left open in the wallet is recorded in the
+  home (`openPayments`), with whether the host accepted it. The next
+  priced question has the wallet send one the host accepted or the
+  chain view knows, and lets go only one no host accepted that the
+  chain does not know. A payment the wallet made that bsecret cannot
+  use is let go in the same run.
+- `wallet = wire:json+http://127.0.0.1:PORT` reaches a desktop wallet's
+  JSON interface (BSV Desktop) as well as the wallet wire.
+
+### Changed
+
+- bcommon v0.52.0.
+
 ### Fixed
 
 - An image built for arm64 carried amd64 binaries (the published

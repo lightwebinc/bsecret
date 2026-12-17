@@ -14,14 +14,18 @@ import (
 	"time"
 
 	clients "github.com/bsv-blockchain/go-sdk/auth/clients/authhttp"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
 	"github.com/bsv-blockchain/go-sdk/wallet"
 
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/funding"
+	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/heldpay"
+	"github.com/lightwebinc/bcommon/jsonwallet"
 	"github.com/lightwebinc/bcommon/lookup"
+	"github.com/lightwebinc/bcommon/nodeapi"
 	"github.com/lightwebinc/bcommon/producer"
 	"github.com/lightwebinc/bcommon/purse"
 	"github.com/lightwebinc/bcommon/termsafe"
@@ -33,12 +37,14 @@ import (
 	"github.com/lightwebinc/bsecret/internal/vread"
 )
 
-// purse is the home's wallet with the pool's payer, the settlement leg and
-// the header source: what a priced question and payee settle pay and take
-// through.
+// purse is the home's embedded wallet with the pool's payer, the
+// settlement leg and the header source: what a priced question from a home
+// with an embedded wallet pays through, and what payee settle takes
+// through. A home whose key is in a wallet of its own pays through that
+// wallet (externalWay).
 func (g *global) purse(ctx context.Context, h *home, hc chaintracker.ChainTracker, maxPay uint64) (*purse.Purse, error) {
 	if h.e.Embedded == nil {
-		return nil, usage("a priced question and payee settle pay and take through the home's embedded wallet, and this home's key is in a wallet of its own (config key wallet): ask from a member's or an auditor's home")
+		return nil, usage("payee settle takes payments into the home's embedded wallet, and this home's key is in a wallet of its own (config key wallet): settle from a home with an embedded wallet")
 	}
 	chain, err := g.chainView()
 	if err != nil {
@@ -105,17 +111,258 @@ func recordPayment(h *home, tx *transaction.Transaction) error {
 	return h.st.Save()
 }
 
-// broadcastPayment hands a payment this home made to the settlement leg: it
-// is this home's own transaction, and once it mines its change is an
-// ordinary coin whenever the payee settles. A leg that does not take it
-// changes nothing: the payee broadcasts the same bytes.
-func (g *global) broadcastPayment(ctx context.Context, p *purse.Purse, tx *transaction.Transaction) {
-	if p.Settler == nil {
-		return
-	}
-	if err := p.Settler.Submit(ctx, tx); err != nil && !strings.Contains(strings.ToLower(err.Error()), "already") {
+// sendPayment hands a payment this home made to the network: it is this
+// home's own transaction, and once it mines its change is an ordinary coin
+// whenever the payee settles. A send that fails changes nothing: the payee
+// broadcasts the same bytes.
+func (g *global) sendPayment(ctx context.Context, way *payWay, tx *transaction.Transaction) {
+	if err := way.send(ctx, tx); err != nil {
 		g.say("payment %s: not broadcast from here (%s); the payee broadcasts it when it settles", vread.Short(tx.TxID().String()), firstLine(err.Error()))
 	}
+}
+
+// payWay is how a priced question pays: the wallet the SDK pays through,
+// what makes the payment it answered this home's, what hands it to the
+// network, the chain view a held payment is watched on, and what is undone
+// when the question is over.
+type payWay struct {
+	w     purse.Wallet
+	keep  func(res *wallet.CreateActionResult) (*transaction.Transaction, error)
+	send  func(ctx context.Context, tx *transaction.Transaction) error
+	chain nodeapi.Chain
+	poll  time.Duration
+	done  func()
+}
+
+// payWay is the embedded purse for a home with an embedded wallet, and an
+// External over the home's own wallet otherwise.
+func (g *global) payWay(ctx context.Context, h *home, hc chaintracker.ChainTracker, maxSats uint64) (*payWay, error) {
+	if h.e.Embedded == nil {
+		return g.externalWay(ctx, h, maxSats)
+	}
+	p, err := g.purse(ctx, h, hc, maxSats)
+	if err != nil {
+		return nil, err
+	}
+	// The pool is recorded before a coin is taken from it, and a coin a
+	// run that stopped took and never recorded goes back (engine.Journal).
+	engine.Journal(h.st, h.e.Pool, engine.Reconcile(ctx, h.st, h.e.Pool, p.Chain, g.say))
+	if err := h.st.Save(); err != nil {
+		return nil, err
+	}
+	return &payWay{
+		w: p,
+		// The SDK sends a payment as soon as the wallet returns it: the
+		// purse keeps it, and the home records it, before it is returned.
+		keep: func(*wallet.CreateActionResult) (*transaction.Transaction, error) {
+			tx := p.Settle()
+			if tx == nil {
+				return nil, errors.New("the wallet made no payment")
+			}
+			if err := recordPayment(h, tx); err != nil {
+				return nil, fmt.Errorf("the payment %s could not be recorded in the home, and is not sent: %w", tx.TxID(), err)
+			}
+			return tx, nil
+		},
+		send: func(ctx context.Context, tx *transaction.Transaction) error {
+			if p.Settler == nil {
+				return nil
+			}
+			if err := p.Settler.Submit(ctx, tx); err != nil && !strings.Contains(strings.ToLower(err.Error()), "already") {
+				return err
+			}
+			return nil
+		},
+		chain: p.Chain, poll: p.Poll,
+		done: func() {
+			engine.Unjournal(h.st)
+			_ = h.st.Save()
+		},
+	}, nil
+}
+
+// hostAccepted records that the host answered for a payment a wallet of
+// the home's own still holds unsent, before the wallet is asked to send
+// it: from here the payment is the host's to broadcast, whatever the chain
+// shows, and a later run must never let it go.
+func (g *global) hostAccepted(h *home, tx *transaction.Transaction) {
+	if h.st.AcceptOpenPayment(tx.TxID().String()) {
+		if err := h.st.Save(); err != nil {
+			g.say("payment %s: the home could not record that the host accepted it: %v", vread.Short(tx.TxID().String()), err)
+		}
+	}
+}
+
+// recoverOpen settles each payment a run that stopped left open in the
+// wallet.
+//
+//   - A payment the host accepted (it answered for it), or one the chain
+//     knows (in a mempool or mined), left this process: its coins are the
+//     host's to spend, now or when its payee settles. The wallet is asked
+//     to send it (sendWith), which is also how it learns the coins are
+//     spent. Its record is closed once the wallet has sent it or holds it
+//     no longer, and kept open for the next run when the send fails.
+//   - Only a payment the host never accepted and the chain does not know
+//     is let go (abort), so its coins are the wallet's again.
+//   - One never accepted that the chain cannot be asked about stays open:
+//     letting it go could hand the wallet coins a broadcast spends.
+func (g *global) recoverOpen(ctx context.Context, h *home, w wallet.Interface, ext *purse.External, chain nodeapi.Chain) {
+	for _, o := range slices.Clone(h.st.OpenPayments) {
+		ref, err := hex.DecodeString(o.Reference)
+		id, herr := chainhash.NewHashFromHex(o.Txid)
+		if err != nil || herr != nil || o.Txid == "" {
+			g.say("payment %s, left open in the wallet by a run that stopped, has a broken record and is kept: let it go in the wallet by hand (label %q)", vread.Short(o.Txid), purse.Label)
+			continue
+		}
+		known, asked := false, false
+		var kerr error
+		if chain != nil {
+			known, kerr = knownOnChain(ctx, chain, o.Txid)
+			asked = kerr == nil
+		}
+		switch {
+		case o.Accepted || (asked && known):
+			why := "the host accepted it"
+			if asked && known {
+				why = "it is on chain: the host broadcast it"
+			}
+			no := false
+			_, serr := w.CreateAction(ctx, wallet.CreateActionArgs{
+				Description: "Send an accepted payment",
+				Labels:      []string{purse.Label},
+				Options:     &wallet.CreateActionOptions{SendWith: []chainhash.Hash{*id}, AcceptDelayedBroadcast: &no},
+			}, g.cfg.Originator)
+			if serr != nil && !walletForgot(serr) {
+				g.say("payment %s, left open by a run that stopped: %s, and the wallet did not send it (%s); it is kept open and sent again at the next priced question", vread.Short(o.Txid), why, firstLine(serr.Error()))
+				continue
+			}
+			if h.st.OpenPayment(o.Reference, "", false) {
+				if err := h.st.Save(); err != nil {
+					g.say("payment %s: its record could not be closed: %v", vread.Short(o.Txid), err)
+				}
+			}
+			if serr != nil {
+				g.say("payment %s, left open by a run that stopped: %s, and the wallet holds it unsent no longer", vread.Short(o.Txid), why)
+				continue
+			}
+			g.say("payment %s, left open by a run that stopped: %s, and the wallet sent it", vread.Short(o.Txid), why)
+		case chain == nil:
+			g.say("payment %s, left open in the wallet by a run that stopped, is kept open: with no chain view (config key chain) there is no telling whether a host broadcast it", vread.Short(o.Txid))
+		case kerr != nil:
+			g.say("payment %s, left open in the wallet by a run that stopped, is kept open: the chain view did not say whether it knows it (%s); asked again at the next priced question", vread.Short(o.Txid), firstLine(kerr.Error()))
+		default:
+			if err := ext.Abort(ctx, ref); err != nil {
+				g.say("payment %s, left open in the wallet by a run that stopped, is not let go (%s): asked again at the next priced question", vread.Short(o.Txid), firstLine(err.Error()))
+				continue
+			}
+			g.say("payment %s, left open in the wallet by a run that stopped, never accepted by a host and unknown to the chain, is let go: the coins it held are the wallet's again", vread.Short(o.Txid))
+		}
+	}
+}
+
+// walletForgot reports a wallet's answer that it holds no unsent action
+// for a payment: it sent it already, or took it from the chain. Nothing is
+// left to send, so the payment's record is closed.
+func walletForgot(err error) bool {
+	s := strings.ToLower(err.Error())
+	for _, w := range []string{"not found", "unknown reference", "no such action", "already sent", "already broadcast"} {
+		if strings.Contains(s, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// knownOnChain reports whether the chain view holds txid, in a mempool or
+// mined: its own answer where it has one, else whether it serves the
+// transaction.
+func knownOnChain(ctx context.Context, c nodeapi.Chain, txid string) (bool, error) {
+	if k, ok := c.(nodeapi.KnownSource); ok {
+		if known, err := k.Known(ctx, txid); err == nil {
+			return known, nil
+		}
+	}
+	_, err := c.TxRaw(ctx, txid)
+	switch {
+	case err == nil:
+		return true, nil
+	case nodeapi.IsNotFound(err):
+		return false, nil
+	}
+	return false, err
+}
+
+// payTimeout bounds a call to the home's own wallet for a payment: a
+// desktop wallet waits on its user to approve the spend.
+const payTimeout = 5 * time.Minute
+
+// openPayWallet reaches the home's own wallet for a payment. Tests replace
+// it.
+var openPayWallet = func(originator, url string) (wallet.Interface, error) {
+	return jsonwallet.Open(originator, url, payTimeout)
+}
+
+// externalWay pays through the home's own wallet (config key wallet): the
+// wallet picks the coins, pays the fee and keeps the change, and
+// purse.External holds it to the purse's rules (one P2PKH output of at
+// most maxSats, a bounded fee). The wallet holds the payment unsent until
+// the host has had it, then sends it; the home records it as open in
+// between, and a payment a run that stopped left open is let go here, so
+// the coins it holds are the wallet's again.
+//
+// Why: a home whose key is in a wallet of its own has no pool of its own to
+// pay from, and the wallet it already trusts with its key can pay.
+func (g *global) externalWay(ctx context.Context, h *home, maxSats uint64) (*payWay, error) {
+	if h.e.Wire == "" {
+		return nil, usage("a priced question pays through the home's embedded wallet or a wallet of its own (config key wallet), and this home has neither")
+	}
+	w, err := openPayWallet(g.cfg.Originator, h.e.Wire)
+	if err != nil {
+		return nil, usage("wallet %s: %v", h.e.Wire, err)
+	}
+	ext := &purse.External{Interface: w, Originator: g.cfg.Originator, MaxPay: maxSats,
+		Record: func(ref []byte, txid string, open bool) error {
+			if h.st.OpenPayment(hex.EncodeToString(ref), txid, open) {
+				return h.st.Save()
+			}
+			return nil
+		}}
+	var chain nodeapi.Chain
+	if g.cfg.Chain != "" {
+		if c, err := g.chainView(); err == nil {
+			chain = c
+		}
+	}
+	g.recoverOpen(ctx, h, w, ext, chain)
+	return &payWay{
+		w: ext,
+		keep: func(res *wallet.CreateActionResult) (*transaction.Transaction, error) {
+			var kerr error
+			var tx *transaction.Transaction
+			if res == nil || len(res.Tx) == 0 {
+				kerr = purse.ErrNoTransaction
+			} else if _, tx, _, kerr = guard.ParseBEEF(res.Tx, guard.DefaultBound); kerr != nil || tx == nil {
+				kerr = fmt.Errorf("the wallet's payment is not a BEEF with its subject: %v", kerr)
+			}
+			if kerr == nil {
+				return tx, nil
+			}
+			// It is not returned to the SDK, so no host has it: let it go
+			// now rather than leave its coins reserved until the next
+			// priced question.
+			if rerr := ext.RefundContext(ctx); rerr != nil {
+				g.say("the wallet's payment was not used, and it was not let go (%s): it is let go at the next priced question", firstLine(rerr.Error()))
+			}
+			return nil, kerr
+		},
+		// The wallet sends it (sendWith) and tracks it and its change.
+		send: func(ctx context.Context, _ *transaction.Transaction) error {
+			_, err := ext.SettleContext(ctx)
+			return err
+		},
+		chain: chain, poll: poll,
+		done: func() {},
+	}, nil
 }
 
 // paidBase is the host a priced question goes to: -at, else paid_host.
@@ -152,30 +399,22 @@ func (g *global) askWithin(ctx context.Context, h *home, hc chaintracker.ChainTr
 	if qq.Class.Free {
 		return nil, 0, usage("%s is a free class: it is never asked at a price", qq.Class.Name)
 	}
-	p, err := g.purse(ctx, h, hc, maxSats)
+	way, err := g.payWay(ctx, h, hc, maxSats)
 	if err != nil {
 		return nil, 0, err
 	}
-	// The pool is recorded before a coin is taken from it, and a coin a
-	// run that stopped took and never recorded goes back (engine.Journal).
-	engine.Journal(h.st, h.e.Pool, engine.Reconcile(ctx, h.st, h.e.Pool, p.Chain, g.say))
-	if err := h.st.Save(); err != nil {
-		return nil, 0, err
-	}
-	defer func() {
-		engine.Unjournal(h.st)
-		_ = h.st.Save()
-	}()
-	once := &oncePurse{Purse: p, record: func(tx *transaction.Transaction) error { return recordPayment(h, tx) }}
+	defer way.done()
+	once := &oncePurse{Wallet: way.w, keep: way.keep}
 	body, _ := json.Marshal(lookup.Question{Service: secrec.LookupService, Query: q})
 	hw := &heldpay.Tap{}
 	af := clients.New(once, clients.WithoutLogging(), clients.WithHttpClient(&http.Client{Timeout: g.cfg.Timeout, Transport: hw}))
 	resp, ferr := af.Fetch(ctx, strings.TrimRight(base, "/")+"/lookup", &clients.SimplifiedFetchRequestOptions{
 		Method: http.MethodPost, Headers: map[string]string{"content-type": "application/json"}, Body: body})
 	if once.tx != nil && heldWhy(hw) != "" {
+		g.hostAccepted(h, once.tx)
 		// The host took the payment and holds it for confirmation: once it
 		// is mined, the same payment, sent again, buys the answer.
-		resp, ferr = g.sendHeldAgain(ctx, p, once.tx, hw, resp, ferr, func(payment string) (*http.Response, error) {
+		resp, ferr = g.sendHeldAgain(ctx, way, once.tx, hw, resp, ferr, func(payment string) (*http.Response, error) {
 			return af.Fetch(ctx, strings.TrimRight(base, "/")+"/lookup", &clients.SimplifiedFetchRequestOptions{
 				Method: http.MethodPost, Headers: map[string]string{"content-type": "application/json", "x-bsv-payment": payment}, Body: body})
 		})
@@ -191,13 +430,16 @@ func (g *global) askWithin(ctx context.Context, h *home, hc chaintracker.ChainTr
 		}
 	}
 	answered := ferr == nil && status == http.StatusOK
+	if once.tx != nil && answered {
+		g.hostAccepted(h, once.tx)
+	}
 	switch {
 	case once.tx == nil:
 		// No payment was made: there is nothing to keep.
 	case answered && paid != "":
 		_, _ = fmt.Fprintf(g.paidTo(), "paid %s sat to %s in %s for %s, broadcast by the host for its payee to settle\n", termsafe.Abbrev(paid),
 			termsafe.Abbrev(payee), once.tx.TxID(), qq.Class.Name)
-		g.broadcastPayment(ctx, p, once.tx)
+		g.sendPayment(ctx, way, once.tx)
 	default:
 		// A payment was handed to the host and the host did not answer for
 		// it. Its coins are NOT given back to the pool: the host holds a
@@ -205,7 +447,7 @@ func (g *global) askWithin(ctx context.Context, h *home, hc chaintracker.ChainTr
 		// make this home's next transaction a double spend. The payment is
 		// kept as made.
 		g.say("a payment of this home's, %s, was sent to %s and the question was not answered: it left this process, so it is kept as made and its coins are not reused; the host's payee can still settle it", once.tx.TxID(), base)
-		g.broadcastPayment(ctx, p, once.tx)
+		g.sendPayment(ctx, way, once.tx)
 	}
 	switch {
 	case once.tx != nil && heldWhy(hw) != "":
@@ -236,8 +478,10 @@ var errPaidOnce = errors.New("one question is paid for once")
 // action returns, the payment is made, its coin spent and its change in the
 // pool, whatever the host then answers.
 type oncePurse struct {
-	*purse.Purse
-	record func(tx *transaction.Transaction) error
+	purse.Wallet
+	// keep makes the payment the wallet answered this home's: recorded
+	// before it is returned to the SDK, which sends it.
+	keep func(res *wallet.CreateActionResult) (*transaction.Transaction, error)
 	// tx is the payment made, and sats what it pays the host.
 	tx   *transaction.Transaction
 	sats uint64
@@ -249,16 +493,13 @@ func (o *oncePurse) CreateAction(ctx context.Context, args wallet.CreateActionAr
 	if o.tx != nil {
 		return nil, errPaidOnce
 	}
-	res, err := o.Purse.CreateAction(ctx, args, originator)
+	res, err := o.Wallet.CreateAction(ctx, args, originator)
 	if err != nil {
 		return nil, err
 	}
-	tx := o.Settle()
-	if tx == nil {
-		return nil, errors.New("the wallet made no payment")
-	}
-	if err := o.record(tx); err != nil {
-		return nil, fmt.Errorf("the payment %s could not be recorded in the home, and is not sent: %w", tx.TxID(), err)
+	tx, err := o.keep(res)
+	if err != nil {
+		return nil, err
 	}
 	o.tx, o.sats = tx, args.Outputs[0].Satoshis
 	return res, nil

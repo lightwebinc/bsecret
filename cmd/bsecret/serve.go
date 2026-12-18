@@ -416,9 +416,11 @@ func (s *server) walk(ctx context.Context) {
 			return
 		}
 		t0 := time.Now()
+		// The walk holds work until its snapshot is published: a value a
+		// request releases in between would go into the snapshot this
+		// one replaces, and be lost from it.
 		s.work.Lock()
 		snap, result := s.walkVault(ctx, v)
-		s.work.Unlock()
 		s.metricsMu.Lock()
 		s.walks[[2]string{v.t.vaultHex(), result}]++
 		s.walkSecs[v.t.vaultHex()] = time.Since(t0).Seconds()
@@ -444,6 +446,7 @@ func (s *server) walk(ctx context.Context) {
 		}
 		s.snaps[snap.ID] = snap
 		s.mu.Unlock()
+		s.work.Unlock()
 	}
 }
 

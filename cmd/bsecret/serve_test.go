@@ -229,7 +229,14 @@ func TestServeServesVerifiedValues(t *testing.T) {
 	// runner may fail again and refuse "stale" first.
 	d.until("the removal", func() bool {
 		c, m, body = d.do("GET", "/secrets/db/password", nil)
-		return c == http.StatusConflict && strings.Contains(body, "exposed")
+		// "exposed" in the refused list: the word is also a standing key.
+		refused, _ := m["refused"].([]any)
+		for _, r := range refused {
+			if r == "exposed" {
+				return c == http.StatusConflict
+			}
+		}
+		return false
 	})
 	if _, has := m["value"]; has || !strings.Contains(body, "exposed") || !strings.Contains(body, "unsettled") || standingOfBody(t, m)["vault"] != "behind" {
 		t.Fatalf("refused: %d %s", c, body)

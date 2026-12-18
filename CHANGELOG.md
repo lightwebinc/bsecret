@@ -22,6 +22,18 @@ until 1.0, a minor release may change the configuration.
   `bsecret/release/<name>` before any key opens, and keeps the signed
   receipt in state. A member added to a group begins a new epoch, so the
   vault re-keys before the new member reads.
+- **Breaking:** a member asks the release by name before anything is
+  opened. `list` and `serve` open only the names this home was released
+  before, each `-name` (new on both), and for `serve` a name a request
+  asks for; the rest are listed by identifier. A denied request is a
+  403, and a denied name stays out of `serve`'s status. A member's
+  `serve` refuses `stale` whatever `-refuse` says; `-serve-stale` turns
+  that off.
+- Release receipts are kept one per secret and governor tip, verified
+  before they are kept. A kept receipt answers while the governor reads
+  live, not pending, at its tip, so nothing is signed again.
+- **Breaking, record format:** a vault record whose `origin` is all zero
+  is refused `range` (Go and TypeScript codecs). No vector held one.
 
 ## 0.11.1 - 2026-12-17
 

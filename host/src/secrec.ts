@@ -419,6 +419,8 @@ export function decodeVault(b: Uint8Array): Vault {
   const root = rec.bytesN(f, 18, 32)
   const created = rec.uint(f, 19, 1, MaxTime)
   const origin = rec.bytesN(f, 20, OriginLen)
+  // No organization begins at the zero outpoint: a vault with it names no governor.
+  if (origin.every((b) => b === 0)) throw new Refusal('range', 'origin is all zero')
   const v: Vault = { crypt, org, vault, seq, prev, name, hall, group, epoch, epochId, labels: labelSet, anchor, create, update, retire, count, stale, root, created, origin, extra: f.extra }
   vaultCross(v)
   return v

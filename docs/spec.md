@@ -134,7 +134,7 @@ this version refuses it as `magic` (section 3.1, step 5).
 | 17 | `stale` | uint, 0 to 4096 | how many of them are still keyed under an epoch before `epoch` (section 4.3) |
 | 18 | `root` | bytes(32) | the set root after this transition (section 3.2) |
 | 19 | `created` | uint, 1 to 253402300799 | a claim |
-| 20 | `origin` | bytes(36) | the governor's origin: the vault's group belongs to the borg organization `[hall, origin]`. Fixed at the first token |
+| 20 | `origin` | bytes(36) | the governor's origin: the vault's group belongs to the borg organization `[hall, origin]`. Fixed at the first token; all zero is refused (`range`) |
 
 An **entry** is the array `[id, version, contentId, commitment]`: the
 secret's identifier (bytes(32)), the version entering the set (uint, 1 to
@@ -888,14 +888,49 @@ tooling asks borg's strict enforce for the permission
 - strict: a governor whose chain is halted, or whose tip's token output has
   an unmined spend, denies;
 - an allow comes with a receipt signed by the member's own wallet (borg
-  spec 17.1), which the member keeps with the release; anyone checks it
-  with borg's receipt verification;
+  spec 17.1). A receipt is the member's own attestation of what the
+  governor said, not the governor's signature: anyone checks it by
+  verifying its signature with borg's receipt verification and then
+  reading the governor's chain again at the receipt's `Tip`, where the
+  permission must be held by the receipt's subject;
 - a deny, or a governor that cannot be read, is no release: nothing is
   opened, and the command exits 1 (deny) or 3 (not read).
 
+**A release is policy, not cryptography.** bsecret's own tooling asks the
+governor and honors its answer. The cryptographic gate is group
+membership: every member of an epoch holds that epoch's key, and tooling
+that does not ask can open every value keyed under it. A deny keeps an
+honest member's tooling from opening a value, and the receipts say what
+was released to whom; neither stops a member that runs other code. Who
+must not read a value at all belongs in a different vault, on a
+different group (section 5.3).
+
+A release is asked by name, and a name lives only inside the ciphertext
+(section 5.2). So every reader that is not the owner asks before it opens
+anything, by a name it already holds:
+
+- `get` asks for the name it is given;
+- `list` opens the names this home was released before and those named
+  with `-name`, each after its release, and lists every other secret by
+  its identifier, unopened;
+- `serve` opens the names this home was released before, those named with
+  `-name`, and a name a request asks for, each after its release. A
+  denied name is answered 403 to the request and never reaches the
+  server's status, which names what it could not serve by identifier
+  only.
+
+The home keeps one receipt per secret and governor tip, verified before
+it is kept, at most 1024 (the oldest go first). While the governor reads
+live, with no pending spend, at the tip of a receipt it already holds,
+that receipt answers and nothing is signed again; any other state asks
+the governor afresh.
+
+A member's `serve` refuses a value its last walk did not show current
+(`stale`) whatever `-refuse` says: the walk that failed may hide a
+removal. `-serve-stale` turns that off.
+
 The owner reads through its self wrap and asks nothing: it is the vault's
-own key. A server that releases values to local readers (`serve`) asks for
-each value it serves, and serves none the governor denies.
+own key.
 
 ## 9. The audit trail
 

@@ -370,6 +370,11 @@ func DecodeVault(p []byte) (*Vault, error) {
 		return nil, err
 	}
 	copy(v.Origin[:], b)
+	if v.Origin == ([OriginLen]byte{}) {
+		// No organization begins at the zero outpoint: a vault with it
+		// names no governor.
+		return nil, fmt.Errorf("%w: origin is all zero", ErrRange)
+	}
 	if err := v.cross(); err != nil {
 		return nil, err
 	}

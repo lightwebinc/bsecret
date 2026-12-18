@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -40,6 +41,12 @@ var Build = "unversioned"
 // Mount builds from the configuration: a test's governor lives on a chain of
 // its own (testhost.Borg). Nothing outside tests sets it.
 var groupReader GroupReader
+
+// BorgMemoryFile is the file, in BSECRET_STATE_DIR, of what the private gate's borg
+// reader has verified: the walk it held of each governor and the highest
+// gseq and epoch of each group. Kept across restarts, so that hosts cannot
+// answer a restarted host a governor from before a member was removed.
+const BorgMemoryFile = "borg-memory.json"
 
 // Mounted is the module for one configuration: the contract's Module, the
 // lookup service, and what Start runs.
@@ -157,7 +164,13 @@ func Mount(host bmodule.Host, c *Config, overlayTopics []string, journal Journal
 				return nil, fmt.Errorf("the chain view %s: %v", c.ChainSpec(), err)
 			}
 			hdr := vread.HeaderChain{Client: hc}
-			gr = &vread.Groups{Bases: c.HallURLs, Spends: vread.NodeSpends(chain, hdr), Headers: hdr}
+			mem, err := vread.OpenFileMemory(filepath.Join(c.StateDir, BorgMemoryFile))
+			if err != nil {
+				return nil, err
+			}
+			gs := &vread.Groups{Bases: c.HallURLs, Spends: vread.NodeSpends(chain, hdr), Headers: hdr}
+			gs.Remember(mem)
+			gr = gs
 		}
 		members = NewMembers(MembersOptions{Crypts: c.Private, Governors: ls.GovernorsOf, Groups: gr, Host: host, TTL: c.MemberTTL, Now: now})
 		m.Gauge("bsecret_private_crypts", func() float64 { return float64(len(c.Private)) })

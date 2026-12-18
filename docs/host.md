@@ -77,8 +77,8 @@ it again. A crypt is joined by replay (below).
 | `BSECRET_RESPONSES_PER_SEC` | 5 | signed responses a second one BRC-104 session is given; decimals allowed |
 | `BSECRET_RESPONSE_BURST` | 20 | the most signed responses one session is given at once |
 | `BSECRET_PRIVATE` | none | the private crypts and the organizations each is served to: `<crypt>=<org>[,<org>...]`, entries separated by `;`, each crypt one `BSECRET_CRYPTS` carries and each organization an identity key ([below](#keeping-a-crypt-private)) |
-| `BSECRET_HALL_URL` | none | hosts of the governors' halls, which borg's reader reads each governor from, a comma list of two or more base URLs; required with `BSECRET_PRIVATE` (Go module only) |
-| `BSECRET_MEMBER_TTL` | 60 | seconds a membership answer is kept; at least 1 |
+| `BSECRET_HALL_URL` | none | hosts of the governors' halls, which borg's reader reads each governor from, a comma list of two or more base URLs, normalized (lowercase scheme and host, default port and trailing slash dropped); one host listed twice is refused; required with `BSECRET_PRIVATE` (Go module only) |
+| `BSECRET_MEMBER_TTL` | 60 | seconds a membership answer is kept; 1 to 600 |
 | `BSECRET_ARCADE_URL` | none | arcade, which the host broadcasts each payment through before it answers (`POST /tx`, `GET /tx/<txid>`) |
 | `BSECRET_ASSET_URL` | none | the node's asset service: the spend view of a payment's inputs and the proof of a held or watched payment. Without arcade and a spend view (this, or `BSECRET_CHAIN`) every payment is held until it mines |
 | `BSECRET_CHAIN` | none | `woc:main` or `woc:test`: WhatsOnChain as that spend view and proof source, for a host with no node; refused beside `BSECRET_ASSET_URL` |
@@ -418,11 +418,18 @@ and 20, as the host's index holds them), through borg's reader: the hall's
 hosts (`BSECRET_HALL_URL`, two or more, so that one host cannot answer
 alone), the host's chain view as the spend source (`BSECRET_ASSET_URL`, else
 `BSECRET_CHAIN`, the borg command line's `chain` form) and its own headers.
-The asker is served when a group of a governor holds its key. The answer is
-kept for `BSECRET_MEMBER_TTL` seconds, so a member removed from every group
-is refused within that long. A governor that cannot be read, or whose hosts
-answer an older path than the host has verified, leaves the asker refused,
-with a reason that says so, until it can be read. An organization with no
+The asker is served when a group of a live governor holds its key; a
+halted governor serves none of its members. The answer is kept for
+`BSECRET_MEMBER_TTL` seconds (at most 600), so a member removed from every
+group is refused within that long. One read of a governor at a time is
+shared by every asker waiting on it, and its answer, a failure too, is kept
+for 5 seconds, so a stream of askers costs one read per governor. What the
+reader has verified (each governor's walk, each group's highest gseq and
+epoch) is kept in `borg-memory.json` in `BSECRET_STATE_DIR`, so after a
+restart hosts cannot answer a governor from before a member was removed. A
+governor that cannot be read, or whose hosts answer an older path or group
+than the host has verified, leaves the asker refused, with a reason that
+says so, until it can be read. An organization with no
 vault in the crypt yet is served, and its members are not, until the host
 holds a vault of it.
 

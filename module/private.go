@@ -60,10 +60,25 @@ type MembersOptions struct {
 	Now    func() time.Time
 }
 
-// GroupReader is what the gate needs of borg's reader: the groups of the
-// governor [hall, origin] that hold key.
+// GroupReader is what the gate needs of borg's reader: the keys the groups
+// of the governor [hall, origin] hold, lowercase hex (vread.Groups).
 type GroupReader interface {
-	GroupsOf(ctx context.Context, hall string, origin [secrec.OriginLen]byte, key []byte) ([][secrec.GroupIDLen]byte, error)
+	GroupMembers(ctx context.Context, hall string, origin [secrec.OriginLen]byte) (map[string]bool, error)
+}
+
+// ReadCache is how long one read of a governor, whatever it answered, is
+// shared by every asker: a stream of askers costs one read per governor in
+// it, not one each. It is below BSECRET_MEMBER_TTL's least, so a removal
+// still reaches the gate within the TTL.
+const ReadCache = 5 * time.Second
+
+// govRead is one read of a governor: done closes when members and err are
+// set; at is when it finished.
+type govRead struct {
+	done    chan struct{}
+	members map[string]bool
+	err     error
+	at      time.Time
 }
 
 // Members is who a private crypt is served to.
@@ -73,6 +88,7 @@ type Members struct {
 	known map[string]*known
 	order []string
 	now   func() time.Time
+	reads map[Governor]*govRead
 }
 
 // NewMembers makes the gate.
@@ -83,7 +99,7 @@ func NewMembers(o MembersOptions) *Members {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	m := &Members{o: o, known: map[string]*known{}, now: o.Now}
+	m := &Members{o: o, known: map[string]*known{}, now: o.Now, reads: map[Governor]*govRead{}}
 	for _, r := range PrivateResults {
 		o.Host.Metrics().Preset("bsecret_private_total", map[string]string{"result": r})
 	}
@@ -167,21 +183,57 @@ func (m *Members) Prime(ctx context.Context, identity string) {
 // memberOf is whether a group of the governor g holds identity, as borg's
 // reader reads it: 1 yes, 0 no, -1 when the governor could not be read.
 func (m *Members) memberOf(ctx context.Context, g Governor, identity string) int {
-	key, err := hex.DecodeString(identity)
-	if err != nil || m.o.Groups == nil {
-		return -1
-	}
-	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
-	defer cancel()
-	ids, err := m.o.Groups.GroupsOf(ctx, g.Hall, g.Origin, key)
+	members, err := m.read(ctx, g)
 	if err != nil {
-		m.o.Host.Log("bsecret private crypt: a governor could not be read", map[string]any{"hall": g.Hall, "origin": hex.EncodeToString(g.Origin[:]), "err": err.Error()})
 		return -1
 	}
-	if len(ids) > 0 {
+	if members[identity] {
 		return 1
 	}
 	return 0
+}
+
+// read is the governor's members: one read at a time per governor, shared
+// by every asker that waits on it, and its answer, a failure too, kept for
+// ReadCache.
+func (m *Members) read(ctx context.Context, g Governor) (map[string]bool, error) {
+	if m.o.Groups == nil {
+		return nil, fmt.Errorf("no borg reader")
+	}
+	m.mu.Lock()
+	r := m.reads[g]
+	if r != nil {
+		select {
+		case <-r.done:
+			if m.now().Sub(r.at) >= ReadCache {
+				r = nil
+			}
+		default:
+		}
+	}
+	if r == nil {
+		r = &govRead{done: make(chan struct{})}
+		m.reads[g] = r
+		m.mu.Unlock()
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ReadTimeout)
+		r.members, r.err = m.o.Groups.GroupMembers(rctx, g.Hall, g.Origin)
+		cancel()
+		if r.err != nil {
+			m.o.Host.Log("bsecret private crypt: a governor could not be read", map[string]any{"hall": g.Hall, "origin": hex.EncodeToString(g.Origin[:]), "err": r.err.Error()})
+		}
+		m.mu.Lock()
+		r.at = m.now()
+		close(r.done)
+		m.mu.Unlock()
+	} else {
+		m.mu.Unlock()
+	}
+	select {
+	case <-r.done:
+		return r.members, r.err
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 // Check refuses a question about a private crypt from anyone it is not

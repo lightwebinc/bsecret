@@ -121,10 +121,10 @@ this version refuses it as `magic` (section 3.1, step 5).
 | 4 | `seq` | uint, 0 to 2^53 - 1 | 0 for the vault's first token, then one more per token |
 | 5 | `prev` | bytes(32) | the txid, hash byte order, of the mined transaction holding the token at `seq - 1`; all zero exactly when `seq = 0` |
 | 6 | `name` | text, 1 to 64 bytes, one line of plain text: no control character (U+0000 to U+001F, U+007F to U+009F) and no line or paragraph separator (U+2028, U+2029) | the vault's display name |
-| 7 | `hall` | text; borg's hall identifier grammar | the borg hall the vault's group lives in. Fixed at the first token |
+| 7 | `hall` | text; borg's hall identifier grammar | the governor's hall: the borg hall of the organization whose group keys the vault. Fixed at the first token |
 | 8 | `group` | bytes(16) | the borg group whose epochs key this vault. Fixed at the first token |
 | 9 | `epoch` | uint, 0 to 2^32 - 1 | the epoch the vault acknowledges: every version this token lists is keyed under it |
-| 10 | `epochId` | bytes(32) | that epoch's id (borg: SHA-256 of the group record that began it) |
+| 10 | `epochId` | bytes(32) | that epoch's id (borg version 2: `EpochID(hall, origin, group, epoch, commitment)`) |
 | 11 | `labels` | array of 1 to 16 text; the label grammar (section 5.3), ascending | the vault's label set. Fixed at the first token |
 | 12 | `anchor` | uint, 0 or 1 | the anchor mode (section 4.4). Fixed at the first token |
 | 13 | `create` | array of 0 to 64 entries, ascending by `id` | secrets entering the current set |
@@ -134,6 +134,7 @@ this version refuses it as `magic` (section 3.1, step 5).
 | 17 | `stale` | uint, 0 to 4096 | how many of them are still keyed under an epoch before `epoch` (section 4.3) |
 | 18 | `root` | bytes(32) | the set root after this transition (section 3.2) |
 | 19 | `created` | uint, 1 to 253402300799 | a claim |
+| 20 | `origin` | bytes(36) | the governor's origin: the vault's group belongs to the borg organization `[hall, origin]`. Fixed at the first token |
 
 An **entry** is the array `[id, version, contentId, commitment]`: the
 secret's identifier (bytes(32)), the version entering the set (uint, 1 to
@@ -141,7 +142,7 @@ secret's identifier (bytes(32)), the version entering the set (uint, 1 to
 section 5.1) and that version's content key commitment (bytes(32), section
 6.1).
 
-Keys 0 to 19 are always present; keys 20 and above are unknown to this
+Keys 0 to 20 are always present; keys 21 and above are unknown to this
 version. The encoded record is at most 20480 bytes.
 
 ### 3.1 The refusal order

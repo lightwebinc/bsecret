@@ -231,6 +231,7 @@ func genVault(s *Scenario, files map[string][]byte) error {
 		{"another crypt", 0, func(v *secrec.Vault) { v.Crypt = "example_crypt_qzxkvbmwtr" }, secrec.ErrTransition},
 		{"another vault id", 0, func(v *secrec.Vault) { v.Vault = label("vault/other") }, secrec.ErrTransition},
 		{"another group", 0, func(v *secrec.Vault) { v.Group[0] ^= 1 }, secrec.ErrTransition},
+		{"another governor origin", 0, func(v *secrec.Vault) { v.Origin[0] ^= 1 }, secrec.ErrTransition},
 		{"another hall", 0, func(v *secrec.Vault) { v.Hall = "example_hall_qzxkvbmwtr" }, secrec.ErrTransition},
 		{"a label added after the first token", 0, func(v *secrec.Vault) { v.Labels = append(append([]string(nil), v.Labels...), "secret") }, secrec.ErrTransition},
 		{"the anchor mode changed after the first token", 0, func(v *secrec.Vault) { v.Anchor = secrec.AnchorInterval }, secrec.ErrTransition},
@@ -555,7 +556,7 @@ func genRefusal(s *Scenario, files map[string][]byte) error {
 		{"vault", "an array, not a map", []byte{0x81, 0x00}, "cbor"},
 		{"vault", "65 keys", func() []byte {
 			m := asMap(vault)
-			for k := uint64(20); len(m) < 65; k++ {
+			for k := uint64(21); len(m) < 65; k++ {
 				m = append(m, cbor.Pair{Key: k, Val: uint64(0)})
 			}
 			b, _ := cbor.Encode(m)
@@ -568,6 +569,8 @@ func genRefusal(s *Scenario, files map[string][]byte) error {
 		{"vault", "the secret magic", mutate(vault, 0, secrec.MagicSecret), "magic"},
 		{"vault", "the reserved version-2 vault magic", mutate(vault, 0, secrec.MagicVaultV2), "magic"},
 		{"vault", "crypt missing", mutate(vault, 1, deleted{}), "missing"},
+		{"vault", "origin missing", mutate(vault, 20, deleted{}), "missing"},
+		{"vault", "origin of 35 bytes", mutate(vault, 20, make([]byte, 35)), "range"},
 		{"vault", "crypt as bytes", mutate(vault, 1, []byte(Crypt)), "type"},
 		{"vault", "crypt without a suffix", mutate(vault, 1, "example_crypt"), "crypt"},
 		{"vault", "crypt with a nine-letter suffix", mutate(vault, 1, "example_crypt_hmqzvtkwr"), "crypt"},

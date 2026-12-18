@@ -3,6 +3,18 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Changed
+
+- **Breaking, record format:** the vault record gains key 20, `origin`
+  (bytes(36), required, fixed at the first token). With key 7 `hall` it names
+  the vault's governor, the borg version 2 organization `[hall, origin]`
+  whose group keys the vault. Keys 21 and above are now the unknown ones. A
+  vault record without key 20 is refused `missing`. Every vector is
+  regenerated. Part of the move to borg version 2: until the engine names a
+  governor, a vault it creates carries a zero origin.
+
 ## 0.11.1 - 2026-12-17
 
 ### Fixed

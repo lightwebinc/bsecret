@@ -309,13 +309,13 @@ headers).
 | Secret, 4096-byte value inline, tree of 32 | 4874 | 7523 | 7 |
 | Secret, 16000-byte value inline, tree of 32 | 16650 | 19300 | 18 |
 | Secret, 1 MiB value not carried, tree of 32 | 504 | 3154 | 3 |
-| Vault token, 1 updated | 437 | 2913 | 3 |
-| Vault token, 8 updated | 1165 | 3641 | 4 |
-| Vault token, 16 updated | 1997 | 4473 | 4 |
-| Vault token, 64 updated | 6990 | 9468 | 9 |
-| Vault token, 64 created, 64 updated, 64 retired | 15824 | 18300 | 17 |
-| Vault token, 16 updated, after a token of 16 updated | 1997 | 6033 | 6 |
-| Vault token, 64 updated, after a token of 64 updated | 6990 | 16022 | 15 |
+| Vault token, 1 updated | 476 | 2992 | 3 |
+| Vault token, 8 updated | 1204 | 3722 | 4 |
+| Vault token, 16 updated | 2036 | 4553 | 5 |
+| Vault token, 64 updated | 7029 | 9546 | 9 |
+| Vault token, 64 created, 64 updated, 64 retired | 15863 | 18380 | 17 |
+| Vault token, 16 updated, after a token of 16 updated | 2036 | 6113 | 6 |
+| Vault token, 64 updated, after a token of 64 updated | 7029 | 16099 | 15 |
 
 A secret's record is about 500 bytes plus its ciphertext; a payload is
 padded to a multiple of 256 bytes, so a short credential is a 272-byte
@@ -325,7 +325,7 @@ segment. A carrier's BEEF carries its whole funding tree, about 49 bytes an
 output: on a tree of 1000 outputs a 32-byte secret is 50862 bytes (46
 packets) and a 16000-byte one 66732 (60 packets), and a host stores that
 BEEF. The largest token, 64 created, 64 updated and 64 retired after
-another such, is 33687 bytes (30 packets). A token's BEEF carries its
+another such, is 33766 bytes (30 packets). A token's BEEF carries its
 parent, which is the token before it: a run of large tokens costs each one
 twice. Each entry of a change list adds 104 bytes to a token.
 

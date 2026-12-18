@@ -377,7 +377,7 @@ func (w *Writer) Build(c Change, created uint64) (*secrec.Vault, []byte, error) 
 		return nil, nil, errors.New("the transition changes nothing; it is not built")
 	}
 	rec := &secrec.Vault{Crypt: pred.Crypt, Org: pred.Org, Vault: pred.Vault, Seq: pred.Seq + 1, Prev: hashOf(w.Last.Txid),
-		Name: pred.Name, Hall: pred.Hall, Group: pred.Group, Epoch: pred.Epoch, EpochID: pred.EpochID,
+		Name: pred.Name, Hall: pred.Hall, Origin: pred.Origin, Group: pred.Group, Epoch: pred.Epoch, EpochID: pred.EpochID,
 		Labels: append([]string(nil), pred.Labels...), Anchor: pred.Anchor, Created: created}
 	if c.Epoch != nil {
 		if c.Epoch.Epoch <= pred.Epoch {

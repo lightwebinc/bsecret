@@ -32,6 +32,9 @@ import { DefaultLabels, KeyChain, KeySecret, KeyVault, Protocol, SelfProtocol, T
 import { fundingScript, pushDropScript } from './script.js'
 import { concat, fromHex, sha256, toHex, utf8 } from './util.js'
 
+
+/** The governor origin every test vault names: a test outpoint, never a real one. */
+export const GovernorOrigin = new Uint8Array([...new Uint8Array(32).fill(0xb5), 0, 0, 0, 0])
 export const sha = (s: string): Uint8Array => sha256(utf8(s))
 const ls = (b: Uint8Array): LockingScript => LockingScript.fromBinary(Array.from(b))
 
@@ -403,6 +406,7 @@ export class VaultSim {
       prev: this.tip === undefined ? new Uint8Array(32) : commitment(this.tip.tx),
       name: this.name,
       hall: this.hall,
+      origin: GovernorOrigin,
       group: this.group,
       epoch: epoch.epoch,
       epochId: epoch.id,

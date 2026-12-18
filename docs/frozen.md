@@ -99,12 +99,12 @@ and the grant is borg's.
 
 | Item | Status |
 | --- | --- |
-| Keys: 0 `magic`, 1 `crypt`, 2 `org`, 3 `vault`, 4 `seq`, 5 `prev`, 6 `name`, 7 `hall`, 8 `group`, 9 `epoch`, 10 `epochId`, 11 `labels`, 12 `anchor`, 13 `create`, 14 `update`, 15 `retire`, 16 `count`, 17 `stale`, 18 `root`, 19 `created`; all required | signed |
+| Keys: 0 `magic`, 1 `crypt`, 2 `org`, 3 `vault`, 4 `seq`, 5 `prev`, 6 `name`, 7 `hall`, 8 `group`, 9 `epoch`, 10 `epochId`, 11 `labels`, 12 `anchor`, 13 `create`, 14 `update`, 15 `retire`, 16 `count`, 17 `stale`, 18 `root`, 19 `created`, 20 `origin`; all required; keys 21 and above unknown, preserved and ignored | signed |
 | Types and bounds of spec section 3; a display name is 1 to 64 bytes of one line of plain text, holding no control character (U+0000 to U+001F, U+007F to U+009F) and neither U+2028 nor U+2029 (`name`); an entry is `[id, version, contentId, commitment]` with a version from 1 to 2^53 - 1; a change list is decided as length (`list`), then each entry (`entry`), then order (`list`); `prev` zero exactly at `seq` 0; the first token only creates, and its `stale` is 0 | signed |
 | The refusal order and labels of spec section 3.1 | signed |
 | **The owner is the organization:** `org` is the only writer of a vault and of its secrets | signed |
 | **The vault identifier:** `SHA-256("bsecret vault id v1" \|\| txid \|\| index as 4 bytes big-endian)` of the outpoint the first token spends from its chain tree, checked at admission (`vault-id`); one identifier has one chain | signed |
-| **One vault, one group:** `hall`, `group`, `labels` and `anchor` are fixed at the first token | signed |
+| **One vault, one group:** `hall`, `origin`, `group`, `labels` and `anchor` are fixed at the first token; `[hall, origin]` names the governor, the borg organization whose group keys the vault | signed |
 | The current set: before, less `retire`, with `update` replacing, plus `create`; its root RFC 6962 over the leaf data `SHA-256(id \|\| version as 8 bytes big-endian \|\| contentId)`, ascending by id; the empty root `SHA-256()` | signed |
 | Transition rules, in the order `transition`, `epoch`, `debt`, `count` (spec section 4.2): the epoch never goes back; the same epoch keeps its id and a later one has another | signed |
 | **Re-keying is enforced at admission:** with a base of the predecessor's `count` when the transition acknowledges a later epoch and of its `stale` otherwise, `stale` is 0 when the base is 0, and otherwise the base less the secrets updated and retired, which are at most the base; nothing is created unless `stale` is 0 | signed |

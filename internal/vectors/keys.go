@@ -8,6 +8,8 @@
 package vectors
 
 import (
+	"github.com/lightwebinc/bsecret/internal/secrec"
+
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,6 +24,15 @@ const Crypt = "example_crypt_hmqzvtkwrx"
 
 // Hall is the identifier of the hall the vectors' group lives in.
 const Hall = "example_hall_vkqzmtrwxp"
+
+// GovernorOrigin is the governor origin of the vectors' vault: a test
+// outpoint (32 bytes of 0xb5, output 0), never a real one.
+var GovernorOrigin = func() (o [secrec.OriginLen]byte) {
+	for i := range 32 {
+		o[i] = 0xb5
+	}
+	return o
+}()
 
 // Created is the vectors' fixed time, in Unix seconds.
 const Created = 1798761600

@@ -227,7 +227,7 @@ func (s *Scenario) push(v *secrec.Vault, raw []byte, txid [32]byte, height uint3
 func (s *Scenario) record(epoch uint64, create, update []*Version, retire []string) ([]byte, *secrec.Vault, error) {
 	seq := uint64(len(s.Vaults))
 	v := &secrec.Vault{
-		Crypt: Crypt, Org: Org.Pub(), Vault: s.VaultID, Seq: seq, Name: s.name(), Hall: Hall, Group: GroupID,
+		Crypt: Crypt, Org: Org.Pub(), Vault: s.VaultID, Seq: seq, Name: s.name(), Hall: Hall, Origin: GovernorOrigin, Group: GroupID,
 		Epoch: epoch, EpochID: GroupEpochs[epoch].EpochID, Labels: s.Labels, Anchor: secrec.AnchorVersion,
 		Create: []secrec.Entry{}, Update: []secrec.Entry{}, Retire: [][32]byte{}, Created: Created + 600*seq,
 	}

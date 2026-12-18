@@ -66,6 +66,8 @@ export const MinCrypt = 1 + 1 + SuffixLen
 export const MinHall = 12
 export const MaxHall = 42
 export const GroupIDLen = 16
+/** The length of a borg organization's origin: the outpoint (txid and output index) its chain began at. */
+export const OriginLen = 36
 export const MaxName = 64
 export const MaxSecretName = 128
 export const MaxLabels = 16
@@ -334,6 +336,8 @@ export interface Vault {
   stale: number
   root: Uint8Array
   created: number
+  /** Key 20: the governor's origin, 36 bytes; the group's organization is [hall, origin]. */
+  origin: Uint8Array
   extra: Pair[]
 }
 
@@ -390,7 +394,7 @@ function vaultCross(v: Vault): void {
 
 /** Parses a vault record in the refusal order of spec section 3.1. */
 export function decodeVault(b: Uint8Array): Vault {
-  const f = rec.decode(b, MaxVaultRecord, 19, MagicVault)
+  const f = rec.decode(b, MaxVaultRecord, 20, MagicVault)
   const crypt = rec.text(f, 1)
   checkCrypt(crypt)
   const org = rec.bytesN(f, 2, -1)
@@ -414,7 +418,8 @@ export function decodeVault(b: Uint8Array): Vault {
   const stale = rec.uint(f, 17, 0, MaxSecrets)
   const root = rec.bytesN(f, 18, 32)
   const created = rec.uint(f, 19, 1, MaxTime)
-  const v: Vault = { crypt, org, vault, seq, prev, name, hall, group, epoch, epochId, labels: labelSet, anchor, create, update, retire, count, stale, root, created, extra: f.extra }
+  const origin = rec.bytesN(f, 20, OriginLen)
+  const v: Vault = { crypt, org, vault, seq, prev, name, hall, group, epoch, epochId, labels: labelSet, anchor, create, update, retire, count, stale, root, created, origin, extra: f.extra }
   vaultCross(v)
   return v
 }
@@ -444,8 +449,9 @@ export function encodeVault(v: Vault): Uint8Array {
     { key: 17n, val: k(v.stale) },
     { key: 18n, val: v.root },
     { key: 19n, val: k(v.created) },
+    { key: 20n, val: v.origin },
   ]
-  rec.checkExtra(v.extra, 19, m.length)
+  rec.checkExtra(v.extra, 20, m.length)
   const out = rec.encode(m, v.extra, MaxVaultRecord)
   decodeVault(out)
   return out
@@ -467,6 +473,7 @@ export function checkVaultTransition(pred: Vault, predTxid: Uint8Array, next: Va
     !bytesEqual(next.org, pred.org) ||
     !bytesEqual(next.vault, pred.vault) ||
     next.hall !== pred.hall ||
+    !bytesEqual(next.origin, pred.origin) ||
     !bytesEqual(next.group, pred.group) ||
     !sameLabels(next.labels, pred.labels) ||
     next.anchor !== pred.anchor ||

@@ -38,6 +38,13 @@ refuses anything on the vault's chain except the re-keying or retirement
 of what the vault held, until nothing in it is left under the old epoch.
 This is checked by every replica, not by the owner's good intentions.
 
+**A release is policy; membership is the lock.** The vault's governor
+decides each release by name, and bsecret asks it before it opens
+anything for a member, keeping a signed receipt. That stops honest
+tooling, not a member determined to read: every member of an epoch holds
+its key. Keep what some members must not read in its own vault, on its
+own group.
+
 **The chain is the audit trail.** Anyone with block headers can verify
 which versions the owner listed, in what order, under which epoch, and how
 long each secret stayed listed under an epoch a removed member held.
@@ -218,7 +225,13 @@ $ pass generate | bsecret put api/token -rotate-every 720h
 $ bsecret get db/password | psql ...
 $ bsecret get db/password -show        # to a terminal, on purpose
 $ bsecret list
+$ bsecret list -name db/password       # a member: release and list by name
 ```
+
+A member asks the governor for each value by name before anything is
+opened, and a name lives only inside the ciphertext. So a member's `list`
+shows the names it was released before, and each `-name`; every other
+secret is listed by its identifier, unopened.
 
 A value is read from standard input or `-file`, never from an argument, so
 it is in no process list and no shell history. `get` writes the value raw
@@ -356,7 +369,13 @@ coin. Four shapes work with the command as it is:
   Vault Agent template, a sidecar or the External Secrets Operator's
   webhook provider reads with no code of its own
   ([examples.md](examples.md), section 16). By default it refuses what
-  `get -strict` refuses, with a 409 that says why.
+  `get -strict` refuses, with a 409 that says why. On a member's machine
+  it serves the names it was released before, each `-name`, and a name a
+  request asks for, each after the governor's release; a denied request
+  is answered 403, and its name is kept out of the status. A member's
+  server refuses a value its last walk did not show current, whatever
+  `-refuse` says, since a removal may lie behind a failed walk;
+  `-serve-stale` turns that off.
 
 One command uses one home at a time, and each read walks what is new on
 the vault's chain, so a machine reads at start, on a timer or through the

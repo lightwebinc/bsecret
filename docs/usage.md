@@ -91,8 +91,13 @@ none of borg's work and keeps none of borg's state.
   borg organization `[hall, origin]` whose group keys it (config keys
   `hall` and `origin`). A member's `get`, and each value `serve` hands
   out, first asks the governor, through borg's strict enforce, for
-  `bsecret/release/<name>`; the signed receipt is kept in the home. A
-  deny opens nothing (spec section 8.6).
+  `bsecret/release/<name>`; the signed receipt is kept in the home, one
+  per secret and governor tip. A deny opens nothing. A release is asked
+  by name before anything is opened, so a member's `list` and `serve`
+  open only names they hold (`-name`, a request, or an earlier release)
+  and list the rest by identifier. Release is policy that bsecret's
+  tooling honors; the cryptographic gate is group membership (spec
+  section 8.6).
 - **The removal is borg's, the rotation is bsecret's.** A revoke is three
   steps: `bsecret rotate -check` (is there a choice for every secret?),
   `borg org remove <key> -group G` (the removal, a new epoch), then

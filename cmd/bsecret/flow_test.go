@@ -99,7 +99,8 @@ func TestMembersReadAndHostsAgree(t *testing.T) {
 	h.put("db/password", "hunter2", "-label", "restricted", "-type", "text/plain")
 	h.put("api/token", "tok-1")
 	for _, m := range []string{"alice", "bob", "carol"} {
-		r := h.must(m, "list")
+		// A member lists by name what the governor releases to it.
+		r := h.must(m, "list", "-name", "db/password", "-name", "api/token")
 		if !strings.Contains(r.stdout, "api/token  version 1 label confidential epoch 0") ||
 			!strings.Contains(r.stdout, "db/password  version 1 label restricted epoch 0") ||
 			strings.Count(r.stderr, "the set's root reproduced") != 2 || strings.Contains(r.stderr, "DISAGREES") {
@@ -130,8 +131,10 @@ func TestMembersReadAndHostsAgree(t *testing.T) {
 	// nothing.
 	h.identity("mallory", false)
 	h.want(h.run("mallory", "", "get", "db/password"), exitRefused, "DENIES the release")
-	r = h.must("mallory", "list")
-	if strings.Contains(r.stdout, "db/password") || strings.Count(r.stdout, "undecryptable") != 2 {
+	// A stranger's list opens nothing: asked by name, the governor denies
+	// each release, and nothing is decrypted.
+	r = h.must("mallory", "list", "-name", "db/password", "-name", "api/token")
+	if strings.Contains(r.stdout, "db/password") || strings.Count(r.stdout, "the governor denies its release") != 2 {
 		t.Fatalf("a stranger's list:\n%s", r.stdout)
 	}
 	// A reader with no spend source does not call a version current.
@@ -175,6 +178,28 @@ func TestAGrantIsAGroupAdd(t *testing.T) {
 	if rc, err := borgrec.VerifyReceipt(rec, sig); err != nil || !rc.Allow || !bytes.Equal(rc.Subject, h.keys["dave"]) {
 		t.Fatalf("the receipt does not verify: %+v %v", rc, err)
 	}
+	rc, _ := borgrec.VerifyReceipt(rec, sig)
+	if st.Receipts[0].Tip != hex.EncodeToString(rc.Tip[:]) {
+		t.Fatalf("the receipt is kept under tip %s, signed at %x", st.Receipts[0].Tip, rc.Tip)
+	}
+	// While the governor's tip is unchanged the kept receipt answers:
+	// nothing is signed again and nothing more is kept.
+	r = h.must("dave", "get", "db/password")
+	if r.stdout != "hunter2" || strings.Contains(r.stderr, "allowed by the governor") {
+		t.Fatalf("dave again: %q\n%s", r.stdout, r.stderr)
+	}
+	// A new governor state is asked again, and kept once more.
+	h.borg.ReleaseOnly("unrelated", h.keys["org"], "z")
+	if r = h.must("dave", "get", "db/password"); !strings.Contains(r.stderr, "allowed by the governor") {
+		t.Fatalf("dave at a new tip:\n%s", r.stderr)
+	}
+	if st, err = state.Load(filepath.Join(h.dir, "dave"), hex.EncodeToString(h.keys["dave"])); err != nil || len(st.Receipts) != 2 || st.Receipts[0].Tip == st.Receipts[1].Tip {
+		t.Fatalf("dave's receipts at two tips: %+v %v", st.Receipts, err)
+	}
+	// A kept receipt never outlives strict: with the tip's spend pending,
+	// the release is denied though a receipt at that tip is kept.
+	h.borg.PendingTip()
+	h.want(h.run("dave", "", "get", "db/password"), exitRefused, "DENIES the release")
 }
 
 // An update lists a new version; the one before stays answered as history
@@ -817,7 +842,11 @@ func TestRotateTakesSeveralTokens(t *testing.T) {
 		t.Fatalf("audit:\n%s", r.stdout)
 	}
 	// More secrets than one page of the secrets class holds.
-	if r := h.must("alice", "list"); strings.Count(r.stdout, "svc/key-") != 18 || strings.Count(r.stderr, "the set's root reproduced") != 2 {
+	listArgs := []string{"list"}
+	for i := 0; i < 19; i++ {
+		listArgs = append(listArgs, "-name", fmt.Sprintf("svc/key-%02d", i))
+	}
+	if r := h.must("alice", listArgs...); strings.Count(r.stdout, "svc/key-") != 18 || strings.Count(r.stderr, "the set's root reproduced") != 2 {
 		t.Fatalf("list across pages:\n%s\n%s", r.stdout, r.stderr)
 	}
 }

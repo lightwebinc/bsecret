@@ -307,7 +307,7 @@ func TestAForeignCarrierMovesNoCursor(t *testing.T) {
 		return outs
 	}
 	before := h.a.Questions("secrets") + h.a.Questions("secrets-after")
-	r = h.run("alice", "", "-vault", one, "list")
+	r = h.run("alice", "", "-vault", one, "list", "-name", "db/password")
 	if !strings.Contains(r.stdout, "db/password  version 1") || !strings.Contains(r.stderr, "another owner or vault") {
 		t.Fatalf("list: exit %d\n%s\n%s", r.code, r.stdout, r.stderr)
 	}

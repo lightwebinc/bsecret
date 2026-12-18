@@ -463,9 +463,11 @@ type BorgFinal struct {
 // Receipt is one release the governor allowed: its signed receipt (borg's
 // receipt record and the signature over it, hex) and what it released.
 type Receipt struct {
-	Vault     string `json:"vault"`
-	Secret    string `json:"secret"`
-	Version   uint64 `json:"version"`
+	Vault   string `json:"vault"`
+	Secret  string `json:"secret"`
+	Version uint64 `json:"version"`
+	// Tip is the governor's tip the receipt was signed at, hex.
+	Tip       string `json:"tip"`
 	Record    string `json:"record"`
 	Signature string `json:"signature"`
 }

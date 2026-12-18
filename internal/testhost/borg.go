@@ -110,7 +110,13 @@ func (b *Borg) SetRewrite(i int, f func(q hostclient.Question, outs []BorgOutput
 }
 
 // front serves host h, its output-list answers through Rewrite[i].
-func (b *Borg) front(i int, h http.Handler) http.Handler {
+func (b *Borg) front(i int, host http.Handler) http.Handler {
+	// The host answers from the world: it does so under the world's lock.
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b.wmu.Lock()
+		defer b.wmu.Unlock()
+		host.ServeHTTP(w, r)
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b.rmu.Lock()
 		f := b.Rewrite[i]

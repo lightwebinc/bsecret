@@ -11,8 +11,6 @@ import (
 	"github.com/lightwebinc/bcommon/purse"
 	"github.com/lightwebinc/bcommon/termsafe"
 
-	"github.com/lightwebinc/borg/reader"
-
 	"github.com/lightwebinc/bsecret/internal/limits"
 	"github.com/lightwebinc/bsecret/internal/secrec"
 	"github.com/lightwebinc/bsecret/internal/vread"
@@ -116,6 +114,7 @@ type auditReport struct {
 	Name     string         `json:"name"`
 	Group    string         `json:"group"`
 	Hall     string         `json:"hall"`
+	Origin   string         `json:"origin"`
 	Anchor   string         `json:"anchor"`
 	Tokens   []auditToken   `json:"tokens"`
 	Windows  []auditWindow  `json:"windows"`
@@ -171,16 +170,9 @@ func cmdAudit(ctx context.Context, g *global, args []string) error {
 	}
 	first := cv.Tokens[0].Token.Vault
 	hold(t.groups, t.st)
-	group, err := vread.ReadGroup(ctx, t.groups, first.Hall, t.org, first.Group)
+	group, err := vread.ReadGroup(ctx, t.groups, first.Hall, first.Origin, first.Group)
 	if err != nil {
-		var f *vread.Failure
-		if errors.As(err, &f) {
-			return failure(err)
-		}
-		if errors.Is(err, reader.ErrNoChain) {
-			return incomplete("the vault's group %s in hall %s: %v", reader.GroupHex(first.Group), first.Hall, err)
-		}
-		return fmt.Errorf("the vault's group: %w", err)
+		return groupErr(first, err)
 	}
 	if p := g.reportGroup(group); p != nil && problem == nil {
 		problem = p
@@ -191,7 +183,7 @@ func cmdAudit(ctx context.Context, g *global, args []string) error {
 	}
 	rep := secrec.Audit(mined, group.Epochs)
 	out := auditReport{OK: rep.OK, Vault: t.vaultHex(), Owner: t.orgHex, Crypt: t.crypt, Name: first.Name,
-		Group: reader.GroupHex(first.Group), Hall: first.Hall, Anchor: anchorName(first.Anchor)}
+		Group: vread.GroupHex(first.Group), Hall: first.Hall, Origin: vread.OriginHex(first.Origin), Anchor: anchorName(first.Anchor)}
 	out.Tokens = auditTokens(cv.Tokens, rep.Statuses)
 	out.EndsAt = out.Tokens[len(out.Tokens)-1]
 	for _, f := range rep.Findings {

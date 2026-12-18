@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -15,7 +14,6 @@ import (
 	"github.com/lightwebinc/bcommon/termsafe"
 
 	"github.com/lightwebinc/borg/borgrec"
-	"github.com/lightwebinc/borg/reader"
 
 	"github.com/lightwebinc/bsecret/internal/secrec"
 	"github.com/lightwebinc/bsecret/internal/vread"
@@ -57,8 +55,11 @@ follows its topic, sees it beside the organization's key. Without -name it
 is drawn at random (vault_ and ten letters), which says nothing about what
 the vault holds; -name sets one, 1 to 64 bytes of one line of plain text.
 
-The organization must hold the epoch's key, which it does through its
-signer key: run 'borg org signer' once in the organization's borg home.
+The group belongs to the vault's governor, the borg organization named by
+hall and origin (config keys hall and origin), and the vault records both.
+This home's key must be a member of the group in its own right (borg
+group add): it opens the epoch's key through its own wallet, as every
+device that writes does.
 The first token spends an output of a chain tree, which gives the vault its
 identifier, is waited for until it mines (one block), and is published with
 the chain tree in its BEEF.
@@ -88,38 +89,47 @@ func cmdVault(ctx context.Context, g *global, args []string) error {
 	return usage("vault create <group> -name NAME | vault list | vault show")
 }
 
-// resolveGroup names a group of org in hall by its identifier or, through
-// the hall's hosts, by its name.
-func (g *global) resolveGroup(ctx context.Context, rd *reader.Client, hall string, org []byte, name string) ([secrec.GroupIDLen]byte, error) {
-	if gid, err := reader.ParseGroup(name); err == nil {
+// resolveGroup names a group of the governor [hall, origin] by its
+// identifier or, through the hall's hosts, by the name its latest record
+// gives.
+func (g *global) resolveGroup(ctx context.Context, gs *vread.Groups, hall string, origin [secrec.OriginLen]byte, name string) ([secrec.GroupIDLen]byte, error) {
+	if gid, err := vread.ParseGroup(name); err == nil {
 		return gid, nil
 	}
-	ids, errs := rd.GroupsAll(ctx, hall, org)
-	for h, e := range errs {
-		if errors.Is(e, reader.ErrTruncated) {
-			g.say("hall host %s: TRUNCATED: its answer of the groups is over borg's bound, and what it answered past the bound is not read: %v", h, e)
-			continue
-		}
-		g.say("hall host %s: NOT ASKED for the groups: %s", h, firstLine(e.Error()))
+	rd, err := gs.Reader(hall)
+	if err != nil {
+		return [secrec.GroupIDLen]byte{}, usage("%v", err)
+	}
+	o, err := rd.Read(ctx, hall, origin)
+	if err != nil {
+		return [secrec.GroupIDLen]byte{}, incomplete("the governor %s in hall %s could not be read to find group %q: %v; name it by its identifier", vread.OriginHex(origin), hall, termsafe.Abbrev(name), err)
+	}
+	ids, err := o.GroupIDs()
+	if err != nil {
+		return [secrec.GroupIDLen]byte{}, incomplete("the governor's groups could not be read: %v; name the group by its identifier", err)
 	}
 	var match []string
+	unread := 0
 	for _, id := range ids {
-		gv, err := rd.Group(ctx, hall, org, id)
-		if err == nil && gv.Token.Name == name {
-			match = append(match, id)
+		st, err := o.Group(ctx, id)
+		if err != nil {
+			unread++
+			continue
+		}
+		if len(st.Line) > 0 && st.Line[len(st.Line)-1].Record.Name == name {
+			match = append(match, vread.GroupHex(id))
 		}
 	}
 	switch len(match) {
 	case 1:
-		return reader.ParseGroup(match[0])
+		return vread.ParseGroup(match[0])
 	case 0:
-		if len(errs) > 0 {
-			// A host not asked, or whose walk was cut at borg's bound
-			// (reader.ErrTruncated), may hold the group: an empty answer
-			// proves nothing.
-			return [secrec.GroupIDLen]byte{}, incomplete("no group named %q of this organization is answered in hall %s, and %d hall host(s) did not answer in full; name it by its identifier", termsafe.Abbrev(name), hall, len(errs))
+		if unread > 0 {
+			// A group that could not be read may be the one: an empty
+			// answer proves nothing.
+			return [secrec.GroupIDLen]byte{}, incomplete("no group named %q of the governor is read in hall %s, and %d group(s) could not be read; name it by its identifier", termsafe.Abbrev(name), hall, unread)
 		}
-		return [secrec.GroupIDLen]byte{}, usage("no group named %q of this organization is answered in hall %s; name it by its identifier", termsafe.Abbrev(name), hall)
+		return [secrec.GroupIDLen]byte{}, usage("no group named %q of the governor is answered in hall %s; name it by its identifier", termsafe.Abbrev(name), hall)
 	}
 	return [secrec.GroupIDLen]byte{}, usage("%d groups are named %q; name one by its identifier: %v", len(match), termsafe.Abbrev(name), match)
 }
@@ -175,7 +185,10 @@ func (g *global) vaultCreate(ctx context.Context, group, name, hall, anchor, lab
 		return err
 	}
 	defer w.close(ctx, g)
-	gid, err := g.resolveGroup(ctx, w.eng.Legs.Groups, hall, w.eng.OrgKey(), group)
+	if w.eng.Opts.Origin == ([secrec.OriginLen]byte{}) {
+		return usage("no governor: set origin (config key origin) to the origin of the borg organization whose group keys the vault")
+	}
+	gid, err := g.resolveGroup(ctx, w.eng.Legs.Groups, hall, w.eng.Opts.Origin, group)
 	if err != nil {
 		return err
 	}
@@ -244,8 +257,8 @@ func (g *global) vaultShow(ctx context.Context) error {
 	}
 	head := o.chain.Head().Token.Vault
 	out := g.stdout
-	_, _ = fmt.Fprintf(out, "vault   %s\nname    %s\nowner   %s\ncrypt   %s\ngroup   %s in hall %s\nanchor  %s\nlabels  %s\n", t.vaultHex(), field(head.Name), t.orgHex, t.crypt,
-		reader.GroupHex(head.Group), head.Hall, anchorName(head.Anchor), strings.Join(head.Labels, ","))
+	_, _ = fmt.Fprintf(out, "vault   %s\nname    %s\nowner   %s\ncrypt   %s\ngroup   %s of governor %s in hall %s\nanchor  %s\nlabels  %s\n", t.vaultHex(), field(head.Name), t.orgHex, t.crypt,
+		vread.GroupHex(head.Group), vread.OriginHex(head.Origin), head.Hall, anchorName(head.Anchor), strings.Join(head.Labels, ","))
 	for i, tok := range o.chain.Tokens {
 		v := tok.Token.Vault
 		_, _ = fmt.Fprintf(out, "token   seq %d %s height %d epoch %d +%d ~%d -%d: %d secret(s), %d stale: %s\n", v.Seq, tok.Txid, tok.Height, v.Epoch,

@@ -444,7 +444,7 @@ func TestClientE2E(t *testing.T) {
 	if r := h.must("carol", "get", "db/password"); r.stdout != "correct horse battery staple" {
 		t.Fatalf("carol after the restart: %q\n%s", r.stdout, r.stderr)
 	}
-	h.want(h.run("bob", "", "get", "db/password"), exitRefused, "undecryptable")
+	h.want(h.run("bob", "", "get", "db/password"), exitRefused, "DENIES the release")
 	h.want(h.run("bob", "", "get", "api/token", "-version", "1"), exitIncomplete, "no host answers a carrier")
 	r = h.must("auditor", "audit")
 	if !strings.Contains(r.stdout, win[0]) || !strings.Contains(r.stdout, "audit   OK") {
@@ -477,7 +477,7 @@ func TestClientE2E(t *testing.T) {
 			t.Fatalf("%s after b came back: %q\n%s", m, r.stdout, r.stderr)
 		}
 	}
-	h.want(h.run("bob", "", "get", "deploy/key"), exitRefused, "undecryptable")
+	h.want(h.run("bob", "", "get", "deploy/key"), exitRefused, "DENIES the release")
 	step("unicast: a put reaches both hosts; with b down the carrier stays persisted (exit 2); b back: the next command publishes it first; both agree")
 
 	// A second removal and rotation, in unicast, with the default sweep.
@@ -492,7 +492,7 @@ func TestClientE2E(t *testing.T) {
 	if r := h.must("alice", "get", "db/password"); r.stdout != "correct horse battery staple" || !strings.Contains(r.stderr, "anchored, current") {
 		t.Fatalf("alice after the second rotation: %q\n%s", r.stdout, r.stderr)
 	}
-	h.want(h.run("carol", "", "get", "db/password"), exitRefused, "undecryptable")
+	h.want(h.run("carol", "", "get", "db/password"), exitRefused, "DENIES the release")
 	// What the first rotation kept as history is swept now: the removed
 	// members can no longer fetch what they could open.
 	h.want(h.run("bob", "", "get", "db/password", "-version", "1"), exitIncomplete, "no host answers a carrier")

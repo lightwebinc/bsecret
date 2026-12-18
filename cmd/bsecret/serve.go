@@ -19,6 +19,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/lightwebinc/bcommon/termsafe"
+	"github.com/lightwebinc/borg/enforce"
 
 	"github.com/lightwebinc/bsecret/internal/secrec"
 	"github.com/lightwebinc/bsecret/internal/state"
@@ -57,6 +58,14 @@ or in debt), stale (nothing says the token read is the latest, or the last
 walk failed), unanchored, incomplete (a host disagreed, refused or could
 not be asked). The default, exposed,unsettled,stale, is what 'get -strict'
 refuses; none serves every value it verified.
+
+On a member's machine every value is a release (spec section 8.6): the
+governor is asked by name before anything is opened. The server opens
+the names this home was released before, each -name, and a name a
+request asks for; it lists every other secret by identifier
+("unnamed"). A denied request is answered 403, and its name never
+reaches /status. A member's server refuses stale whatever -refuse says,
+since a failed walk may hide a removal; -serve-stale turns that off.
 
 A vault that is ahead of its group, broken, terminated or rolled back is
 never served. Values live in this process's memory and nowhere else; none
@@ -136,14 +145,29 @@ type vaultSnap struct {
 	Secrets  []string `json:"secrets"`
 	// Unread are the set's secrets the walk could not read, by identifier,
 	// with the reason.
-	Unread   map[string]string `json:"unread,omitempty"`
-	WalkedAt string            `json:"walked_at,omitempty"`
+	Unread map[string]string `json:"unread,omitempty"`
+	// Unnamed are the set's secrets, by identifier, that this member's
+	// server holds no name for: a name lives only inside the ciphertext,
+	// and nothing is opened before its release. A request by name, or
+	// -name, releases and serves it.
+	Unnamed  []string `json:"unnamed,omitempty"`
+	WalkedAt string   `json:"walked_at,omitempty"`
 	// LastOK is when a walk last established the vault.
 	LastOK string `json:"last_ok,omitempty"`
 	values map[string]*servedValue
 	lastOK time.Time
 	// refused is set when the walk failed on a refusal.
 	refused bool
+	// member is set when this home reads as a member, not the owner:
+	// every value is released by the governor before it is opened.
+	member bool
+	// ids are the set's identifiers; o, keys and fresh what the walk
+	// established, for a value opened on request. o is nil after a walk
+	// that failed.
+	ids   map[[32]byte]bool
+	o     *opened
+	keys  vread.Keys
+	fresh bool
 }
 
 // serveVault is one vault served.
@@ -161,6 +185,15 @@ type server struct {
 	refuse   map[string]bool
 	interval time.Duration
 	token    []byte
+	// serveStale lets a member serve a value whose walk did not show it
+	// current; by default a member refuses it, as a revoke may lie behind.
+	serveStale bool
+	// names are the names a member's server releases, by vault: -name, and
+	// every name a request released.
+	names map[string]map[string]bool
+	// work orders the walk and the values opened on request: both use the
+	// home's state and wallet.
+	work sync.Mutex
 
 	mu    sync.RWMutex
 	snaps map[string]*vaultSnap
@@ -215,6 +248,9 @@ func cmdServe(ctx context.Context, g *global, args []string) error {
 	refuseList := fs.String("refuse", serveDefaultRefuse, "what is not served: "+strings.Join(refuseConditions, ",")+", or none")
 	tokenFile := fs.String("token-file", "", "a file holding the token every request must carry")
 	once := fs.Bool("once", false, "walk once, print the status and exit")
+	serveStale := fs.Bool("serve-stale", false, "a member serves a value whose walk did not show it current (by default a member refuses it: a revoke may lie behind)")
+	var names listFlag
+	fs.Var(&names, "name", "a member: a secret to release and serve from the start, by name, besides those this home was released before; repeat for more (others are served when asked for by name)")
 	var vaults listFlag
 	fs.Var(&vaults, "vault", "a vault to serve, by identifier or display name; repeat for more (default: the configured vault)")
 	if pos, err := parse(fs, args); err != nil {
@@ -229,7 +265,12 @@ func cmdServe(ctx context.Context, g *global, args []string) error {
 	if err != nil {
 		return err
 	}
-	s := &server{g: g, refuse: refuse, interval: *interval, snaps: map[string]*vaultSnap{},
+	for _, n := range names {
+		if secrec.CheckSecretName(n) != nil {
+			return usage("-name %s is not a secret name", termsafe.Abbrev(n))
+		}
+	}
+	s := &server{g: g, refuse: refuse, interval: *interval, snaps: map[string]*vaultSnap{}, serveStale: *serveStale, names: map[string]map[string]bool{},
 		walks: map[[2]string]uint64{}, requests: map[[2]string]uint64{}, refusals: map[string]uint64{}, walkSecs: map[string]float64{},
 		kick: make(chan struct{}, 1)}
 	if *tokenFile != "" {
@@ -268,6 +309,16 @@ func cmdServe(ctx context.Context, g *global, args []string) error {
 		}
 		seen[t.vaultHex()] = true
 		sv := &serveVault{t: t, mount: []string{t.vaultHex()}}
+		s.names[t.vaultHex()] = map[string]bool{}
+		for _, n := range names {
+			s.names[t.vaultHex()][n] = true
+		}
+		// And every name this home was released before.
+		for _, r := range s.st.Receipts {
+			if r.Vault == t.vaultHex() && secrec.CheckSecretName(r.Secret) == nil {
+				s.names[t.vaultHex()][r.Secret] = true
+			}
+		}
 		if i == 0 {
 			sv.mount = append(sv.mount, "secret")
 		}
@@ -365,7 +416,9 @@ func (s *server) walk(ctx context.Context) {
 			return
 		}
 		t0 := time.Now()
+		s.work.Lock()
 		snap, result := s.walkVault(ctx, v)
+		s.work.Unlock()
 		s.metricsMu.Lock()
 		s.walks[[2]string{v.t.vaultHex(), result}]++
 		s.walkSecs[v.t.vaultHex()] = time.Since(t0).Seconds()
@@ -379,11 +432,12 @@ func (s *server) walk(ctx context.Context) {
 			// left open is said (incomplete). A refusal leaves nothing.
 			if !snap.refused && prev.Usable {
 				snap.Name, snap.Usable, snap.Standing, snap.Secrets, snap.Unread = prev.Name, true, prev.Standing, prev.Secrets, prev.Unread
+				snap.Unnamed, snap.member, snap.ids = prev.Unnamed, prev.member, prev.ids
 				snap.Standing.Latest, snap.Standing.Incomplete = false, true
 				for n, pv := range prev.values {
 					sv := *pv
 					sv.Standing.Latest, sv.Standing.Current, sv.Standing.Incomplete = false, false, true
-					sv.Refused = s.refusedFor(sv.Standing)
+					sv.Refused = s.refusedFor(sv.Standing, snap.member)
 					snap.values[n] = &sv
 				}
 			}
@@ -435,31 +489,44 @@ func (s *server) walkVault(ctx context.Context, v *serveVault) (*vaultSnap, stri
 		fresh = false
 	}
 	snap.Usable, snap.lastOK, snap.LastOK = true, now, now.Format(time.RFC3339)
+	snap.member, snap.o, snap.keys, snap.fresh = keys.Owner == nil, o, keys, fresh
+	snap.ids = map[[32]byte]bool{}
+	byID := map[[32]byte]string{}
+	for n := range s.names[snap.ID] {
+		id, _ := secrec.SecretID(t.vault, n)
+		byID[id] = n
+	}
 	for _, cur := range o.chain.Set() {
 		idHex := hex.EncodeToString(cur.ID[:])
-		rd, _, err := g.readOne(ctx, o, keys, cur.ID, "id:"+idHex, 0)
-		if err != nil {
-			if snap.Unread == nil {
-				snap.Unread = map[string]string{}
+		snap.ids[cur.ID] = true
+		if !snap.member {
+			sv, err := s.openValue(ctx, snap, cur.ID, "id:"+idHex, "")
+			if err != nil {
+				snap.unread(idHex, firstLine(err.Error()))
+				continue
 			}
-			snap.Unread[idHex] = firstLine(err.Error())
+			snap.values[sv.Name] = sv
 			continue
 		}
-		rec := rd.Car.Carrier.Secret
-		sv := &servedValue{Name: rd.Payload.Name, Vault: snap.ID, Version: rec.Version, Epoch: rec.Epoch, Label: rec.Label,
-			Type: rd.Payload.Type, ReadAt: snap.WalkedAt, value: rd.Payload.Value, created: now}
-		if rd.Payload.NotAfter != 0 {
-			sv.NotAfter = time.Unix(int64(rd.Payload.NotAfter), 0).UTC().Format(time.RFC3339) //nolint:gosec // bounded by the record
+		// A member opens nothing the governor has not released, and asks
+		// by name: a name it holds none for is listed by identifier.
+		name, ok := byID[cur.ID]
+		if !ok {
+			snap.Unnamed = append(snap.Unnamed, idHex)
+			continue
 		}
-		sv.Standing = standingOf(o, fresh)
-		sv.Standing.Anchored, sv.Standing.Exposed = rd.Anchored, rd.Exposed
-		sv.Standing.Current = fresh && !rd.Exposed
+		sv, err := s.openValue(ctx, snap, cur.ID, name, name)
+		if err != nil {
+			snap.unread(idHex, releaseProblem(err))
+			continue
+		}
 		snap.values[sv.Name] = sv
 	}
+	sort.Strings(snap.Unnamed)
 	snap.Standing = standingOf(o, fresh)
 	for n, sv := range snap.values {
 		sv.Standing.Incomplete = o.problem != nil
-		sv.Refused = s.refusedFor(sv.Standing)
+		sv.Refused = s.refusedFor(sv.Standing, snap.member)
 		snap.Secrets = append(snap.Secrets, n)
 	}
 	sort.Strings(snap.Secrets)
@@ -475,10 +542,13 @@ func (s *server) walkVault(ctx context.Context, v *serveVault) (*vaultSnap, stri
 }
 
 // refusedFor names the -refuse conditions a standing meets.
-func (s *server) refusedFor(st standing) []string {
+// A member refuses stale whatever -refuse says, unless -serve-stale: its
+// value is a release, and a walk that did not show the vault current may
+// hide a revoke.
+func (s *server) refusedFor(st standing, member bool) []string {
 	var out []string
 	add := func(c string, met bool) {
-		if met && s.refuse[c] {
+		if met && (s.refuse[c] || (c == refuseStale && member && !s.serveStale)) {
 			out = append(out, c)
 		}
 	}
@@ -488,6 +558,96 @@ func (s *server) refusedFor(st standing) []string {
 	add(refuseUnanchored, !st.Anchored)
 	add(refuseIncomplete, st.Incomplete)
 	return out
+}
+
+// unread records a secret of the set the walk could not serve, by
+// identifier.
+func (snap *vaultSnap) unread(idHex, why string) {
+	if snap.Unread == nil {
+		snap.Unread = map[string]string{}
+	}
+	snap.Unread[idHex] = why
+}
+
+// releaseProblem is a failed release or read as status says it: without
+// the name, which a status reader may not hold.
+func releaseProblem(err error) string {
+	var ee *exitError
+	if errors.As(err, &ee) && ee.code == exitRefused && strings.Contains(err.Error(), "DENIES the release") {
+		return "the governor denies its release to this key"
+	}
+	if errors.As(err, &ee) && strings.Contains(err.Error(), "could not be asked for the release") {
+		return "the governor could not be asked for its release"
+	}
+	return firstLine(err.Error())
+}
+
+// openValue opens one secret of the walk's vault: a member asks the
+// governor for name's release first (release is "" for the owner, who
+// asks nothing) and keeps the receipt. The caller holds s.work.
+func (s *server) openValue(ctx context.Context, snap *vaultSnap, id [32]byte, name, release string) (*servedValue, error) {
+	g, o := s.g, snap.o
+	var verdict *enforce.Verdict
+	if release != "" {
+		v, err := g.release(ctx, o, s.st, release)
+		if err != nil {
+			return nil, err
+		}
+		verdict = v
+	}
+	rd, _, err := g.readOne(ctx, o, snap.keys, id, name, 0)
+	if err != nil {
+		return nil, err
+	}
+	rec := rd.Car.Carrier.Secret
+	if verdict != nil {
+		g.keepReceipt(s.st, snap.ID, release, rec.Version, verdict)
+	}
+	now := time.Now().UTC()
+	sv := &servedValue{Name: rd.Payload.Name, Vault: snap.ID, Version: rec.Version, Epoch: rec.Epoch, Label: rec.Label,
+		Type: rd.Payload.Type, ReadAt: now.Format(time.RFC3339), value: rd.Payload.Value, created: now}
+	if rd.Payload.NotAfter != 0 {
+		sv.NotAfter = time.Unix(int64(rd.Payload.NotAfter), 0).UTC().Format(time.RFC3339) //nolint:gosec // bounded by the record
+	}
+	sv.Standing = standingOf(o, snap.fresh)
+	sv.Standing.Anchored, sv.Standing.Exposed = rd.Anchored, rd.Exposed
+	sv.Standing.Current = snap.fresh && !rd.Exposed
+	sv.Standing.Incomplete = o.problem != nil
+	return sv, nil
+}
+
+// onRequest releases and opens, for a member, a value of the set asked
+// for by a name the walk held none for. The name is kept, so every later
+// walk releases it again.
+func (s *server) onRequest(ctx context.Context, snap *vaultSnap, name string) (*servedValue, error) {
+	s.work.Lock()
+	defer s.work.Unlock()
+	s.mu.RLock()
+	cur := s.snaps[snap.ID]
+	s.mu.RUnlock()
+	if cur == nil || cur.o == nil {
+		return nil, incomplete("the vault's last walk failed: nothing new is released until one establishes it")
+	}
+	id, _ := secrec.SecretID(mustHex32(cur.ID), name)
+	sv, err := s.openValue(ctx, cur, id, name, name)
+	if err != nil {
+		return nil, err
+	}
+	sv.Refused = s.refusedFor(sv.Standing, true)
+	idHex := hex.EncodeToString(id[:])
+	s.mu.Lock()
+	cur.values[name] = sv
+	cur.Secrets = append(cur.Secrets, name)
+	sort.Strings(cur.Secrets)
+	for i, u := range cur.Unnamed {
+		if u == idHex {
+			cur.Unnamed = append(cur.Unnamed[:i:i], cur.Unnamed[i+1:]...)
+			break
+		}
+	}
+	s.names[cur.ID][name] = true
+	s.mu.Unlock()
+	return sv, nil
 }
 
 // status is every vault's last walk.
@@ -595,7 +755,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, code, map[string]any{"error": "only GET is served", "errors": []string{"unsupported operation"}})
 	case strings.HasPrefix(path, "/secrets/"):
 		route = "secret"
-		code = s.secret(w, s.first(), strings.TrimPrefix(path, "/secrets/"), false)
+		code = s.secret(r.Context(), w, s.first(), strings.TrimPrefix(path, "/secrets/"), false)
 	case strings.HasPrefix(path, "/vaults/"):
 		route = "secret"
 		rest := strings.TrimPrefix(path, "/vaults/")
@@ -605,7 +765,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, code, map[string]any{"error": "no such route"})
 			return
 		}
-		code = s.secret(w, s.find(vault), name, false)
+		code = s.secret(r.Context(), w, s.find(vault), name, false)
 	case strings.HasPrefix(path, "/v1/sys/internal/ui/mounts/"):
 		// What a Vault client asks first to learn a mount's KV version.
 		route = "kv"
@@ -626,7 +786,7 @@ func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, code, map[string]any{"errors": []string{"no handler for route: only <mount>/data/<name> is served"}})
 			return
 		}
-		code = s.secret(w, s.find(mount), name, true)
+		code = s.secret(r.Context(), w, s.find(mount), name, true)
 	default:
 		writeJSON(w, code, map[string]any{"error": "no such route"})
 	}
@@ -655,7 +815,7 @@ func (s *server) health(w http.ResponseWriter) int {
 }
 
 // secret answers one value: JSON, or the KV version 2 shape.
-func (s *server) secret(w http.ResponseWriter, snap *vaultSnap, name string, kv bool) int {
+func (s *server) secret(ctx context.Context, w http.ResponseWriter, snap *vaultSnap, name string, kv bool) int {
 	fail := func(code int, msg string, extra map[string]any) int {
 		body := map[string]any{"error": msg}
 		if kv {
@@ -676,13 +836,29 @@ func (s *server) secret(w http.ResponseWriter, snap *vaultSnap, name string, kv 
 	if !snap.Usable {
 		return fail(http.StatusServiceUnavailable, "the vault is not served: "+snap.Problem, nil)
 	}
+	s.mu.RLock()
 	sv := snap.values[name]
+	s.mu.RUnlock()
 	if sv == nil {
 		id, _ := secrec.SecretID(mustHex32(snap.ID), name)
 		if why, ok := snap.Unread[hex.EncodeToString(id[:])]; ok {
 			return fail(http.StatusServiceUnavailable, "the secret could not be read: "+why, nil)
 		}
-		return fail(http.StatusNotFound, "the vault's set holds no secret by that name", nil)
+		if !snap.ids[id] {
+			return fail(http.StatusNotFound, "the vault's set holds no secret by that name", nil)
+		}
+		if !snap.member {
+			return fail(http.StatusServiceUnavailable, "the secret was not read by the last walk", nil)
+		}
+		v, err := s.onRequest(ctx, snap, name)
+		if err != nil {
+			var ee *exitError
+			if errors.As(err, &ee) && ee.code == exitRefused {
+				return fail(http.StatusForbidden, releaseProblem(err), nil)
+			}
+			return fail(http.StatusServiceUnavailable, "the secret could not be released: "+releaseProblem(err), nil)
+		}
+		sv = v
 	}
 	if len(sv.Refused) > 0 {
 		s.metricsMu.Lock()

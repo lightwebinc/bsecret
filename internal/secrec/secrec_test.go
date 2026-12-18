@@ -305,7 +305,7 @@ func TestLargestVaultRecordFits(t *testing.T) {
 		Crypt: strings.Repeat("a", MaxCryptName) + "_abcdefghij", Org: testOrg(), Seq: MaxSafe, Prev: key(1),
 		Name: strings.Repeat("n", MaxName), Hall: strings.Repeat("h", 31) + "_abcdefghij", Epoch: MaxEpoch, Labels: labels,
 		Anchor: AnchorInterval, Create: fullEntries(1, MaxDelta), Update: fullEntries(2, MaxDelta), Retire: retire,
-		Count: MaxSecrets, Stale: 0, Created: MaxTime,
+		Count: MaxSecrets, Stale: 0, Created: MaxTime, Origin: testOrigin(),
 	}
 	b, err := v.Encode()
 	if err != nil {
@@ -493,7 +493,7 @@ func TestFoldAndTransitionAgreeOnAnHonestChain(t *testing.T) {
 	fresh := func() [32]byte { n++; return sha256.Sum256([]byte{byte(n), byte(n >> 8), 77}) }
 	for seq := uint64(0); seq < 200; seq++ {
 		v := &Vault{Crypt: "a_abcdefghij", Org: org, Vault: vault, Seq: seq, Prev: predTx, Name: "n", Hall: "h_abcdefghij",
-			Labels: DefaultLabels, Create: []Entry{}, Update: []Entry{}, Retire: [][32]byte{}, Created: 1}
+			Labels: DefaultLabels, Create: []Entry{}, Update: []Entry{}, Retire: [][32]byte{}, Created: 1, Origin: testOrigin()}
 		if seq > 0 && rng.Intn(6) == 0 {
 			epoch++
 		}
@@ -631,5 +631,28 @@ func TestVersionTwoMagicsAreReservedAndRefused(t *testing.T) {
 		if !strings.HasSuffix(d, " v2") || d == DomainVaultID || d == DomainSecretID || d == DomainEpochWrap {
 			t.Fatalf("domain %q: want a v2 domain distinct from every v1 domain", d)
 		}
+	}
+}
+
+// testOrigin is a governor's origin: any outpoint but the zero one.
+func testOrigin() [OriginLen]byte { return [OriginLen]byte{1} }
+
+// A vault naming the zero origin names no governor: it is refused.
+func TestZeroOriginIsRefused(t *testing.T) {
+	v := &Vault{Crypt: "a_abcdefghij", Org: testOrg(), Name: "n", Hall: "h_abcdefghij", Labels: DefaultLabels,
+		Create: []Entry{}, Update: []Entry{}, Retire: [][32]byte{}, Root: SetRoot(nil), Created: 1}
+	b, err := v.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeVault(b); Reason(err) != "range" {
+		t.Fatalf("zero origin: %v", err)
+	}
+	v.Origin = testOrigin()
+	if b, err = v.Encode(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeVault(b); err != nil {
+		t.Fatalf("an origin: %v", err)
 	}
 }

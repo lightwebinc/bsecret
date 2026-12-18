@@ -118,6 +118,11 @@ type Config struct {
 	// Org is the owner a reader's command reads when it names none: the
 	// organization's identity key, 66 lowercase hex digits.
 	Org string
+	// Origin is the governor of a new vault: the origin of the borg
+	// organization, in hall Hall, whose group keys it (72 lowercase hex
+	// digits; borg prints it). A vault records it (docs/spec.md section 3,
+	// key 20).
+	Origin string
 	// Originator is the BRC-100 originator presented to the wallet.
 	Originator string
 	// PaidHost is the base URL of ls_bsecret on the host a priced question
@@ -225,7 +230,7 @@ func Defaults() Config {
 var Keys = []string{"arcade_key", "asset", "chain", "chain_tree_count", "content", "crypt", "delay", "facade", "fee_dust",
 	"fee_floor", "fee_max_rate", "fee_max_tx", "fee_min_rate", "fee_policy_urls", "fee_rate", "fee_source", "freshness",
 	"fund_unmined", "hall", "hall_hosts", "header_token", "header_url", "home", "host_id", "hosts", "lookup_auth", "max_fetch", "mode", "network",
-	"object_bound", "org", "originator", "paid_host", "quorum", "rpc", "rpc_pass", "rpc_user", "settle", "timeout",
+	"object_bound", "org", "origin", "originator", "paid_host", "quorum", "rpc", "rpc_pass", "rpc_user", "settle", "timeout",
 	"tree_count", "vault", "wallet", "woc_key", "woc_rate"}
 
 // ErrUnknownKey reports a key the grammar does not define.
@@ -499,6 +504,11 @@ func (c Config) Apply(vals map[string]string) (Config, error) {
 				return c, fmt.Errorf("config: org %q is not an identity key (66 lowercase hex digits)", v)
 			}
 			c.Org = v
+		case "origin":
+			if v != "" && !IsOriginHex(v) {
+				return c, fmt.Errorf("config: origin %q is not a governor origin (72 lowercase hex digits, the outpoint the organization's chain began at)", v)
+			}
+			c.Origin = v
 		case "originator":
 			c.Originator = v
 		case "paid_host":
@@ -561,6 +571,15 @@ func (c Config) Apply(vals map[string]string) (Config, error) {
 		}
 	}
 	return c, nil
+}
+
+// IsOriginHex reports a governor origin: 72 lowercase hex digits.
+func IsOriginHex(s string) bool {
+	if len(s) != 2*secrec.OriginLen {
+		return false
+	}
+	b, err := hex.DecodeString(s)
+	return err == nil && hex.EncodeToString(b) == s
 }
 
 // GroupHosts are the hosts asked about the group's hall.

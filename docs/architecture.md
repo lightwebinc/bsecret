@@ -79,8 +79,8 @@ ciphertext and wraps, never a key.
 1. The owner's command takes writer evidence that the vault's and the
    group's latest tokens are unspent (at most `freshness` old).
 2. It draws a content key, seals the value, wraps the key to the owner and
-   under the current epoch's key (opened from borg's wrap to the
-   organization's signer key), and publishes the carrier.
+   under the current epoch's key (opened from borg's wrap to the owner's
+   own key, a member of the group), and publishes the carrier.
 3. It builds the vault's next token listing the version, persists it,
    broadcasts it through `settle`, waits for it to be mined, and publishes
    it after `delay`.

@@ -12,7 +12,7 @@ lines are abbreviated with `…`. The concepts are in
 | --- | --- |
 | reading a secret as a member | a home around your identity key and the crypt's hosts (and the hall's) |
 | auditing a vault | the hosts; no home and no coin with `audit -free` |
-| owning vaults | a borg organization with a group and `borg org signer` run once, and about 20,000 sat in a wallet you control |
+| owning vaults | a borg organization (the governor) with a group your key is a member of, and about 20,000 sat in a wallet you control |
 | hosts | borg's host image with the bsecret module added, or the module on a reference overlay host ([host.md](host.md)) |
 
 No node is needed. On mainnet and testnet bsecret reads headers,
@@ -69,8 +69,8 @@ the crypt's, add `hall_hosts`. With a node and a broadcaster of your own:
 
 ## 4. Create the home and fund it
 
-The owner's borg home already runs the organization, with a group and
-`borg org signer` done:
+The governor already runs, with a group this machine's key is a member
+of; its hall and origin go in the config (`hall`, `origin`):
 
 ```console
 $ bsecret init -borg ~/.borg

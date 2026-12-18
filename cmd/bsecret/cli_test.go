@@ -21,6 +21,8 @@ import (
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 
+	"github.com/lightwebinc/bcommon/payee"
+	"github.com/lightwebinc/borg/reader"
 	"github.com/lightwebinc/bsecret/internal/config"
 	"github.com/lightwebinc/bsecret/internal/engine"
 	"github.com/lightwebinc/bsecret/internal/limits"
@@ -275,23 +277,47 @@ func (h *harness) identity(name string, fund bool, args ...string) string {
 	}
 	k, _ := hex.DecodeString(id[1])
 	h.keys[name] = k
+	h.register(name)
 	return id[1]
 }
 
-// organization makes the organization: its borg home (the stand-in
-// tooling, which funds itself and creates the hall), and the bsecret home
-// "org" made around that home's identity; then a crypt both hosts carry.
+// register makes the home name's key one the governor can make a member,
+// when the key is in the home (a home on a wallet of its own is not).
+func (h *harness) register(name string) {
+	h.t.Helper()
+	if h.borg == nil {
+		return
+	}
+	if k, err := payee.HomeKey(filepath.Join(h.dir, name), "bsecret"); err == nil {
+		h.borg.Member(name, k)
+	}
+}
+
+// governor makes the vault's governor: a borg version 2 organization in
+// borg's test world, its two hall hosts, and the configuration that names
+// them (hall, origin, hall_hosts).
+func (h *harness) governor() *testhost.Borg {
+	h.t.Helper()
+	borg := testhost.NewBorg(h.t.Name())
+	h.t.Cleanup(borg.Close)
+	borg.At = h.chain.Height
+	h.borg = borg
+	groupChains.Store(borg.URLs()[0], func() (reader.Spends, reader.Headers) { return borg.Spends(), borg.Headers() })
+	h.t.Cleanup(func() { groupChains.Delete(borg.URLs()[0]) })
+	h.env["BSECRET_HALL"] = borg.Hall
+	h.env["BSECRET_HALL_HOSTS"] = strings.Join(borg.URLs(), ",")
+	h.env["BSECRET_ORIGIN"] = borg.OriginHex()
+	return borg
+}
+
+// organization makes the vault's governor (a borg version 2 organization
+// in borg's test world, served by two hall hosts over HTTP) and the
+// bsecret home "org", the vault's owner and a device the governor can make
+// a member; then a crypt both hosts carry.
 func (h *harness) organization() string {
 	h.t.Helper()
-	borg, err := testhost.NewBorg(filepath.Join(h.dir, "borg-org"), h.chainS.URL, h.a, h.b)
-	if err != nil {
-		h.t.Fatal(err)
-	}
-	h.borg = borg
-	org := h.identity("org", true, "-borg", borg.Home)
-	if org != borg.Identity() {
-		h.t.Fatalf("the bsecret home's identity %s is not the borg home's %s", org, borg.Identity())
-	}
+	borg := h.governor()
+	org := h.identity("org", true)
 	r := h.must("org", "crypt", "new", "example")
 	m := cryptLine.FindStringSubmatch(r.stdout)
 	if m == nil || !strings.Contains(r.stdout, "host  BSECRET_CRYPTS="+m[1]) {
@@ -314,7 +340,7 @@ func (h *harness) vault(args ...string) string {
 	for _, m := range []string{"alice", "bob", "carol"} {
 		h.identity(m, false)
 	}
-	gid, err := h.borg.CreateGroup("engineering", h.keys["alice"], h.keys["bob"], h.keys["carol"])
+	gid, err := h.borg.CreateGroup("engineering", h.keys["org"], h.keys["alice"], h.keys["bob"], h.keys["carol"])
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -472,8 +498,8 @@ func TestInitAroundABorgHome(t *testing.T) {
 	if !strings.Contains(r.stdout, "identity     "+org) || !strings.Contains(r.stderr, "exists; left as it is") {
 		t.Fatalf("a second init:\n%s\n%s", r.stdout, r.stderr)
 	}
-	h.want(h.run("org", "", "init", "-borg", h.borg.Home), exitUsage, "has an identity already")
-	h.want(h.run("fresh", "", "init", "-borg", h.borg.Home, "-from", "x"), exitUsage, "exclusive")
+	h.want(h.run("org", "", "init", "-borg", filepath.Join(h.dir, "org")), exitUsage, "has an identity already")
+	h.want(h.run("fresh", "", "init", "-borg", filepath.Join(h.dir, "org"), "-from", "x"), exitUsage, "exclusive")
 	h.want(h.run("fresh", "", "init", "-borg", filepath.Join(h.dir, "nowhere")), exitUsage, "no such file")
 	// The home holds an identity file of mode 0600 in a directory of 0700.
 	for name, mode := range map[string]os.FileMode{"": 0o700, "identity.json": 0o600} {
@@ -482,13 +508,26 @@ func TestInitAroundABorgHome(t *testing.T) {
 			t.Errorf("%q: %v %v", name, st.Mode(), err)
 		}
 	}
-	// The borg home is not written by bsecret: it holds what it held.
-	entries, err := os.ReadDir(h.borg.Home)
+	// A home made around a device's borg home takes its key, and the borg
+	// home is not written by bsecret: it holds what it held.
+	dev := filepath.Join(h.dir, "borg-dev")
+	k, _ := ec.NewPrivateKey()
+	id, _ := json.Marshal(map[string]string{"wif": k.Wif()})
+	if err := os.MkdirAll(dev, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dev, "identity.json"), id, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.must("dev", "init", "-borg", dev); !strings.Contains(r.stdout, "identity     "+hex.EncodeToString(k.PubKey().Compressed())) {
+		t.Fatalf("init -borg:\n%s", r.stdout)
+	}
+	entries, err := os.ReadDir(dev)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, e := range entries {
-		if e.Name() != "identity.json" && e.Name() != "wallet.json" {
+		if e.Name() != "identity.json" {
 			t.Errorf("the borg home holds %s", e.Name())
 		}
 	}
@@ -521,26 +560,29 @@ func TestInitAroundABorgHome(t *testing.T) {
 	h.want(h.run("org", "", "payee", "key", "-out", keyFile), exitUsage, "never writes over a file")
 }
 
-// The organization writes only once it holds the epoch's key, which it has
-// through its signer key: without `borg org signer` the vault is not
-// created.
-func TestTheOwnerNeedsItsSignerKey(t *testing.T) {
+// The owner writes only once it holds the epoch's key, which it has as a
+// member of the group in its own right: a home that is no member does not
+// create the vault, and no governor (config key origin) is a usage error.
+func TestTheOwnerMustBeAMember(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.organization()
 	h.identity("alice", false)
-	h.borg.NoSigner = true
 	gid, err := h.borg.CreateGroup("engineering", h.keys["alice"])
 	if err != nil {
 		t.Fatal(err)
 	}
 	r := h.run("org", "", "vault", "create", gid, "-name", "ops")
-	h.want(r, exitUsage, "borg org signer")
+	h.want(r, exitUsage, "must be a member of the group")
 	if len(h.a.Txids("token")) != 0 {
 		t.Fatal("a vault was created under an epoch whose key the owner does not hold")
 	}
-	// By name, once the signer key is a member.
-	if err := h.borg.Add(gid, h.borg.Signer()); err != nil {
+	origin := h.env["BSECRET_ORIGIN"]
+	h.env["BSECRET_ORIGIN"] = ""
+	h.want(h.run("org", "", "vault", "create", gid, "-name", "ops"), exitUsage, "no governor")
+	h.env["BSECRET_ORIGIN"] = origin
+	// By name, once the owner is a member.
+	if err := h.borg.Add(gid, h.keys["org"]); err != nil {
 		t.Fatal(err)
 	}
 	r = h.must("org", "vault", "create", "engineering", "-name", "ops", "-labels", "prod,staging")
@@ -588,7 +630,7 @@ func TestAVaultWithNoNameGetsADrawnOne(t *testing.T) {
 	h := newHarness(t)
 	h.organization()
 	h.identity("alice", false)
-	gid, err := h.borg.CreateGroup("engineering", h.keys["alice"])
+	gid, err := h.borg.CreateGroup("engineering", h.keys["org"], h.keys["alice"])
 	if err != nil {
 		t.Fatal(err)
 	}

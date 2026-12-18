@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf16"
@@ -32,7 +33,6 @@ import (
 	"github.com/lightwebinc/bcommon/jsonwallet"
 	"github.com/lightwebinc/bcommon/mint"
 	"github.com/lightwebinc/bcommon/nodeapi"
-	"github.com/lightwebinc/bcommon/payee"
 	"github.com/lightwebinc/bcommon/publish"
 	"github.com/lightwebinc/bcommon/termsafe"
 	"github.com/lightwebinc/bcommon/wirewallet"
@@ -247,12 +247,6 @@ func (g *global) peekState() *state.State {
 	return st
 }
 
-// identityKey is the home's identity private key: an organization's when
-// this home owns vaults, from which its signer key is derived.
-func (g *global) identityKey() (*ec.PrivateKey, error) {
-	return payee.HomeKey(g.cfg.Home, "bsecret")
-}
-
 // node is the configured node, for coinbase on a regtest chain you run:
 // its JSON-RPC and asset API.
 func (g *global) node(needRPC bool) (*nodeapi.RPC, *nodeapi.Asset, error) {
@@ -299,7 +293,7 @@ type spendSource struct{ nodeapi.Chain }
 func (s spendSource) Spender(ctx context.Context, txid string, vout uint32) (string, error) {
 	by, err := s.Chain.Spender(ctx, txid, vout)
 	if err != nil {
-		return "", reader.QuietSpend(err)
+		return "", vread.QuietSpend(err)
 	}
 	by = strings.ToLower(by)
 	if by != "" && !config.IsHex32(by) {
@@ -450,25 +444,35 @@ func httpTransport() http.RoundTripper {
 	return http.DefaultTransport
 }
 
-// groups is borg's reader over the hosts of the group's hall and the same
-// header source.
-func (g *global) groups() (*reader.Client, error) {
-	hc, err := g.headerClient()
-	if err != nil {
-		return nil, err
-	}
+// groupChains are, by the first hall host's base URL, the spend source and
+// header chain a test's group reader verifies its governor against in place
+// of the configured ones: a test's governor lives on a chain of its own
+// (testhost.Borg). Nothing outside tests sets one.
+var groupChains sync.Map // string -> func() (reader.Spends, reader.Headers)
+
+// groups is borg's version 2 reader over the hosts of the governor's hall
+// (two or more), the chain view's spends and this home's own headers.
+func (g *global) groups() (*vread.Groups, error) {
 	hosts := g.cfg.GroupHosts()
 	if len(hosts) == 0 {
 		return nil, usage("no overlay host configured for the group's hall (config key hall_hosts, or hosts)")
 	}
-	rd := &reader.Client{Hosts: hosts, Headers: hc, Timeout: g.cfg.Timeout, HTTP: httpClient}
-	// The node, when one is configured, gives the current proof of a group
-	// token whose stored proof no longer verifies, and says whether a
-	// token this home remembered is still mined.
-	if sp := g.spends(); sp != nil {
-		rd.Source = sp
+	gs := &vread.Groups{Bases: hosts}
+	if f, ok := groupChains.Load(hosts[0]); ok {
+		gs.Spends, gs.Headers = f.(func() (reader.Spends, reader.Headers))()
+		return gs, nil
 	}
-	return rd, nil
+	hc, err := g.headerClient()
+	if err != nil {
+		return nil, err
+	}
+	hdr := vread.HeaderChain{Client: hc}
+	c, err := g.chainView()
+	if err != nil {
+		return nil, err
+	}
+	gs.Headers, gs.Spends = hdr, vread.NodeSpends(c, hdr)
+	return gs, nil
 }
 
 // content is where ciphertexts that are not carried are kept, or nil.
@@ -616,6 +620,12 @@ func (g *global) openWriterFor(ctx context.Context, lenient bool) (*writer, erro
 	o := engine.Options{TreeCount: g.cfg.TreeCount, ChainTreeCount: g.cfg.ChainTreeCount, TreeSats: limits.DefaultTreeSats,
 		Ahead: limits.DefaultAhead, Fees: fees, ObjectBound: g.cfg.ObjectBound, Poll: poll, Wait: 10 * time.Minute,
 		Delay: g.cfg.Delay, Freshness: g.cfg.Freshness, PlaneNeed: need}
+	if g.cfg.Origin != "" {
+		if o.Origin, err = vread.ParseOrigin(g.cfg.Origin); err != nil {
+			h.close()
+			return nil, usage("origin: %v", err)
+		}
+	}
 	if uint32(o.TreeCount) <= o.Ahead { //nolint:gosec // bounded by the limits
 		o.Ahead = uint32(o.TreeCount / 2) //nolint:gosec // bounded by the limits
 	}
@@ -626,15 +636,6 @@ func (g *global) openWriterFor(ctx context.Context, lenient bool) (*writer, erro
 	}
 	eng.Note, eng.Verbose, eng.Sample = g.say, g.verbose, sampleHook
 	w.eng = eng
-	if h.e.Embedded == nil {
-		// The organization's key is in a wallet of its own: an epoch's key
-		// is opened through it, as the releaser of the wrap to the signer
-		// key.
-		eng.Release = h.e.Signer()
-	} else if eng.Key, err = g.identityKey(); err != nil {
-		w.close(ctx, g)
-		return nil, err
-	}
 	if err := eng.Start(ctx); err != nil {
 		var lost *engine.LostError
 		switch {

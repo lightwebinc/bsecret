@@ -1,16 +1,20 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/lightwebinc/borg/borgrec"
 	"io"
 	"os"
 	"sort"
 	"time"
 
 	"github.com/lightwebinc/bcommon/termsafe"
+	"github.com/lightwebinc/borg/enforce"
+	"github.com/lightwebinc/borg/reader"
 
 	"github.com/lightwebinc/bsecret/internal/engine"
 	"github.com/lightwebinc/bsecret/internal/secrec"
@@ -64,7 +68,8 @@ func (g *global) ready(ctx context.Context, w *writer) (*engine.Writer, error) {
 // werr puts a publisher's refusals in the command's exit codes: evidence
 // that failed closed, a content key used before, a transition another beat
 // to the chain and a sweep the network refused are refused (exit 1); wraps not yet published are
-// incomplete (exit 3).
+// incomplete (exit 3), as is a governor the hosts and the spend source
+// could not establish.
 func werr(err error) error {
 	var lost *engine.LostError
 	var swept *engine.SweepRefusedError
@@ -78,6 +83,9 @@ func werr(err error) error {
 	case errors.Is(err, engine.ErrStale), errors.Is(err, secrec.ErrReuse), errors.As(err, &lost), errors.As(err, &swept):
 		return refused("%v", err)
 	case errors.Is(err, engine.ErrUnwrapped):
+		return incomplete("%v", err)
+	case errors.Is(err, reader.ErrUnverified), errors.Is(err, reader.ErrNoOrg), errors.Is(err, reader.ErrUnresolved):
+		// The governor could not be established: nothing is proved wrong.
 		return incomplete("%v", err)
 	}
 	return err
@@ -339,24 +347,7 @@ func (g *global) keysFor(o *opened) (vread.Keys, string, error) {
 		if k, ok := cache[epoch]; ok {
 			return k, nil
 		}
-		k, refused, err := vread.OpenEpoch(ctx, o.t.groups, s, me, o.group, epoch)
-		// A hall host whose wrap does not verify is named and leaves the
-		// read incomplete, also when another host's wrap opened the key.
-		if !errors.Is(err, vread.ErrNoWrap) {
-			// A NoWrapError names them itself.
-			for _, r := range refused {
-				g.say("%s", vread.HallRefused(r))
-			}
-		}
-		// An answer over borg's bound is named the same way: what the host
-		// answered past the bound is not read.
-		for _, r := range refused {
-			if vread.Overfull(r) {
-				o.leave(incomplete("a hall host answered over borg's bound (%s); what it answered past the bound is not read", r.Reason))
-			} else {
-				o.leave(incomplete("a hall host answered a wrap that does not verify; it is not used"))
-			}
-		}
+		k, err := vread.OpenEpoch(ctx, s, me, o.group, epoch)
 		if err == nil {
 			cache[epoch] = k
 		}
@@ -449,9 +440,20 @@ func cmdGet(ctx context.Context, g *global, args []string) error {
 	if err != nil {
 		return err
 	}
+	// A member is released a value only when the governor allows it: no
+	// key is opened before.
+	var verdict *enforce.Verdict
+	if keys.Owner == nil {
+		if verdict, err = g.release(ctx, o, st, name); err != nil {
+			return err
+		}
+	}
 	rd, later, err := g.readOne(ctx, o, keys, id, name, *version)
 	if err != nil {
 		return err
+	}
+	if verdict != nil {
+		g.keepReceipt(st, t.vaultHex(), name, rd.Car.Carrier.Secret.Version, verdict)
 	}
 	car := rd.Car
 	head := o.chain.Head().Token.Vault
@@ -508,6 +510,115 @@ func cmdGet(ctx context.Context, g *global, args []string) error {
 	return o.problem
 }
 
+// release asks the vault's governor, by borg's strict enforce, whether this
+// home's key may have name's value released to it (vread.Release). A deny,
+// or a governor that cannot be read, is no release: the read stops before
+// any key is opened. While the governor is live, not pending, and at the
+// tip of a receipt this home already holds for name, that receipt answers
+// and nothing is signed again.
+func (g *global) release(ctx context.Context, o *opened, st *state.State, name string) (*enforce.Verdict, error) {
+	e, err := g.openWallet()
+	if err != nil {
+		return nil, usage("reading a value needs this identity's key: %v", err)
+	}
+	s := e.Signer()
+	me := s.Identity.Compressed()
+	head := o.chain.Head().Token.Vault
+	if v := g.heldRelease(ctx, o, st, me, name); v != nil {
+		return v, nil
+	}
+	v, err := vread.Release(ctx, o.t.groups, head.Hall, head.Origin, s, me, name)
+	if err != nil {
+		return nil, incomplete("the governor %s could not be asked for the release of %s (%s): nothing is released", vread.OriginHex(head.Origin), termsafe.Abbrev(name), firstLine(err.Error()))
+	}
+	if !v.Allow {
+		return nil, refused("the governor %s DENIES the release of %s to this key (%s): it is not read", vread.OriginHex(head.Origin), termsafe.Abbrev(name), v.Reason)
+	}
+	g.say("release %s allowed by the governor %s; its receipt is kept", vread.ReleasePermission(name), vread.Short(vread.OriginHex(head.Origin)))
+	return v, nil
+}
+
+// heldRelease is the release this home already holds a receipt for, when
+// the governor reads live, not pending, at that receipt's tip: the same
+// state that allowed it allows it again. Nil asks the governor.
+func (g *global) heldRelease(ctx context.Context, o *opened, st *state.State, me []byte, name string) *enforce.Verdict {
+	if st == nil {
+		return nil
+	}
+	head := o.chain.Head().Token.Vault
+	rd, err := o.t.groups.Reader(head.Hall)
+	if err != nil {
+		return nil
+	}
+	org, err := rd.Read(ctx, head.Hall, head.Origin)
+	if err != nil || org.Walk == nil || org.Status != borgrec.StatusLive || org.Pending {
+		return nil
+	}
+	tip := hex.EncodeToString(org.Walk.Tip[:])
+	vault := o.t.vaultHex()
+	for i := len(st.Receipts) - 1; i >= 0; i-- {
+		r := st.Receipts[i]
+		if r.Vault != vault || r.Secret != name || r.Tip != tip {
+			continue
+		}
+		v, ok := verifiedRelease(r, head.Hall, head.Origin, me, name)
+		if !ok {
+			return nil
+		}
+		return v
+	}
+	return nil
+}
+
+// verifiedRelease is a kept receipt as a verdict, when its signature
+// verifies and it allows name's release to me in the governor.
+func verifiedRelease(r state.Receipt, hall string, origin [secrec.OriginLen]byte, me []byte, name string) (*enforce.Verdict, bool) {
+	rec, err1 := hex.DecodeString(r.Record)
+	sig, err2 := hex.DecodeString(r.Signature)
+	if err1 != nil || err2 != nil {
+		return nil, false
+	}
+	rc, err := borgrec.VerifyReceipt(rec, sig)
+	if err != nil || !rc.Allow || rc.Hall != hall || rc.Origin != origin || !bytes.Equal(rc.Subject, me) || !bytes.Equal(rc.By, me) || rc.Permission != vread.ReleasePermission(name) {
+		return nil, false
+	}
+	return &enforce.Verdict{Allow: true, Reason: rc.Reason, Receipt: *rc, Record: rec, Signature: sig}, true
+}
+
+// keepReceipt keeps a release's signed receipt in the home, one per
+// secret and governor tip: a release at a tip already kept adds nothing.
+// A receipt is verified before it is kept. Without a home it is printed,
+// so it is never lost.
+func (g *global) keepReceipt(st *state.State, vault, name string, version uint64, v *enforce.Verdict) {
+	rc, err := borgrec.VerifyReceipt(v.Record, v.Signature)
+	if err != nil {
+		g.say("receipt the governor's receipt for %s does not verify (%v): it is not kept", termsafe.Abbrev(name), err)
+		return
+	}
+	r := state.Receipt{Vault: vault, Secret: name, Version: version, Tip: hex.EncodeToString(rc.Tip[:]),
+		Record: hex.EncodeToString(v.Record), Signature: hex.EncodeToString(v.Signature)}
+	if st == nil {
+		g.say("receipt %s %s", r.Record, r.Signature)
+		return
+	}
+	for i, k := range st.Receipts {
+		if k.Vault == r.Vault && k.Secret == r.Secret && k.Tip == r.Tip {
+			if k.Version != r.Version {
+				st.Receipts[i] = r
+			}
+			return
+		}
+	}
+	st.Receipts = append(st.Receipts, r)
+	if n := len(st.Receipts) - maxReceipts; n > 0 {
+		st.Receipts = st.Receipts[n:]
+	}
+}
+
+// maxReceipts bounds the receipts a home keeps, one per secret and
+// governor tip: the oldest go first.
+const maxReceipts = 1024
+
 // readOne reads one secret of an opened vault: the carrier pick finds,
 // opened with every check in the signed order. later is set when a later
 // version exists that does not link to the listed one.
@@ -534,11 +645,9 @@ func (g *global) freshness(ctx context.Context, o *opened) (string, bool, error)
 	if err != nil || !fresh {
 		return word, fresh, err
 	}
-	if sp := g.spends(); sp != nil {
-		if gerr := vread.GroupFresh(ctx, sp, sp.TxRaw, o.group, time.Now()); gerr != nil {
-			g.say("group   the latest token the hall's hosts answer for the group is not known to be its latest (%s): the group may have removed a member since, so the value is not reported current", firstLine(gerr.Error()))
-			return word, false, nil
-		}
+	if gerr := vread.GroupFresh(ctx, o.t.groups, o.group); gerr != nil {
+		g.say("group   the governor's tip the hall's hosts answer is not known to be its latest (%s): the group may have removed a member since, so the value is not reported current", firstLine(gerr.Error()))
+		return word, false, nil
 	}
 	return word, true, nil
 }
@@ -672,7 +781,7 @@ func (o *opened) leave(problem error) {
 	}
 }
 
-const listHelp = `usage: bsecret list
+const listHelp = `usage: bsecret list [-name <name>]...
 
 The secrets of a vault (spec section 14): the set this command folded from
 the vault's chain, each host's answer to the secrets class compared with
@@ -682,10 +791,18 @@ home's key. A name is someone else's text: it is printed only once the
 payload's checks pass, and it meets the name grammar. A secret this key
 cannot open is listed by its identifier. No value is printed.
 
+A member opens nothing the governor has not released (spec section 8.6),
+and a release is asked by name, which lives only inside the ciphertext.
+So a member's list opens the names this home was released before, and
+each -name, each after its release; every other secret is listed by its
+identifier, unopened.
+
 Exit 3 when no host's answer reproduces the set's root.`
 
 func cmdList(ctx context.Context, g *global, args []string) error {
 	fs := g.flagSet("list", listHelp)
+	var names listFlag
+	fs.Var(&names, "name", "a member: a secret to release and list by name; repeat for more")
 	if pos, err := parse(fs, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
@@ -748,6 +865,29 @@ func cmdList(ctx context.Context, g *global, args []string) error {
 			}
 		}
 	}
+	// A member's names: what this home was released before, and -name.
+	byID := map[[32]byte]string{}
+	if keys.Owner == nil {
+		add := func(n string) {
+			if secrec.CheckSecretName(n) == nil {
+				id, _ := secrec.SecretID(t.vault, n)
+				byID[id] = n
+			}
+		}
+		if st != nil {
+			for _, r := range st.Receipts {
+				if r.Vault == t.vaultHex() {
+					add(r.Secret)
+				}
+			}
+		}
+		for _, n := range names {
+			if secrec.CheckSecretName(n) != nil {
+				return usage("-name %s is not a secret name", termsafe.Abbrev(n))
+			}
+			add(n)
+		}
+	}
 	content := g.content()
 	type row struct{ name, line string }
 	var rows []row
@@ -763,6 +903,24 @@ func cmdList(ctx context.Context, g *global, args []string) error {
 		if rec.Epoch < o.group.Current().Epoch {
 			tail += " EXPOSED"
 		}
+		var verdict *enforce.Verdict
+		if keys.Owner == nil {
+			name, ok := byID[cur.ID]
+			if !ok {
+				rows = append(rows, row{"~" + id, fmt.Sprintf("id:%s  %s: not released to this key; list -name <name> asks the governor", id, tail)})
+				continue
+			}
+			v, rerr := g.release(ctx, o, st, name)
+			if rerr != nil {
+				var ee *exitError
+				if (!errors.As(rerr, &ee) || ee.code != exitRefused) && problem == nil {
+					problem = rerr
+				}
+				rows = append(rows, row{"~" + id, fmt.Sprintf("id:%s  %s: %s", id, tail, releaseProblem(rerr))})
+				continue
+			}
+			verdict = v
+		}
 		rd, err := t.rd.Open(ctx, o.chain, o.group, c, true, keys, content)
 		if err != nil {
 			var f *vread.Failure
@@ -775,6 +933,9 @@ func cmdList(ctx context.Context, g *global, args []string) error {
 			}
 			rows = append(rows, row{"~" + id, fmt.Sprintf("id:%s  %s: %s", id, tail, label)})
 			continue
+		}
+		if verdict != nil {
+			g.keepReceipt(st, t.vaultHex(), rd.Payload.Name, rec.Version, verdict)
 		}
 		// The name met the name grammar when the payload was decoded; it
 		// is someone else's text all the same, and is filtered like any.

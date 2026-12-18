@@ -134,7 +134,7 @@ this version refuses it as `magic` (section 3.1, step 5).
 | 17 | `stale` | uint, 0 to 4096 | how many of them are still keyed under an epoch before `epoch` (section 4.3) |
 | 18 | `root` | bytes(32) | the set root after this transition (section 3.2) |
 | 19 | `created` | uint, 1 to 253402300799 | a claim |
-| 20 | `origin` | bytes(36) | the governor's origin: the vault's group belongs to the borg organization `[hall, origin]`. Fixed at the first token |
+| 20 | `origin` | bytes(36) | the governor's origin: the vault's group belongs to the borg organization `[hall, origin]`. Fixed at the first token; all zero is refused (`range`) |
 
 An **entry** is the array `[id, version, contentId, commitment]`: the
 secret's identifier (bytes(32)), the version entering the set (uint, 1 to
@@ -859,8 +859,11 @@ instance's change is at the hosts. An instance **catches up** by reading as
 any reader does (section 14): each vault's chain from `seq` 0 against its own
 headers, folded; every current secret's record; and each content key from its
 self wrap, which needs only the organization's identity key. To write, it
-needs the key of the group's latest epoch, which it has from borg's own
-catch-up (the wrap to the organization's signer key). It does so after losing
+needs the key of the group's latest epoch, which it opens from borg's wrap
+to its own key: under borg version 2 there is no organization signer key,
+and every device that writes is a member of the group in its own right
+(each opens with its own wallet). A new machine is added to the group,
+which begins an epoch whose key is wrapped to it. It does so after losing
 a concurrent change, whenever its spend source shows a vault's latest token
 spent, and once when it starts on a new machine.
 
@@ -872,7 +875,62 @@ sweep retracts both.
 
 A member's client keeps nothing it cannot fetch again: the epoch keys come
 from borg's wraps, and the records from the hosts. It SHOULD keep, per vault,
-the highest `seq` it has verified (section 14).
+the highest `seq` it has verified (section 14), and what borg's reader has
+seen of the governor (its walk, and each group's highest gseq and epoch).
+
+### 8.6 Release
+
+A member's read of a value is a release, and the vault's governor
+(`[hall, origin]`, key 20) decides it. Before it opens any key, the member's
+tooling asks borg's strict enforce for the permission
+`bsecret/release/<name>` in the governor, as the member's own key:
+
+- strict: a governor whose chain is halted, or whose tip's token output has
+  an unmined spend, denies;
+- an allow comes with a receipt signed by the member's own wallet (borg
+  spec 17.1). A receipt is the member's own attestation of what the
+  governor said, not the governor's signature: anyone checks it by
+  verifying its signature with borg's receipt verification and then
+  reading the governor's chain again at the receipt's `Tip`, where the
+  permission must be held by the receipt's subject;
+- a deny, or a governor that cannot be read, is no release: nothing is
+  opened, and the command exits 1 (deny) or 3 (not read).
+
+**A release is policy, not cryptography.** bsecret's own tooling asks the
+governor and honors its answer. The cryptographic gate is group
+membership: every member of an epoch holds that epoch's key, and tooling
+that does not ask can open every value keyed under it. A deny keeps an
+honest member's tooling from opening a value, and the receipts say what
+was released to whom; neither stops a member that runs other code. Who
+must not read a value at all belongs in a different vault, on a
+different group (section 5.3).
+
+A release is asked by name, and a name lives only inside the ciphertext
+(section 5.2). So every reader that is not the owner asks before it opens
+anything, by a name it already holds:
+
+- `get` asks for the name it is given;
+- `list` opens the names this home was released before and those named
+  with `-name`, each after its release, and lists every other secret by
+  its identifier, unopened;
+- `serve` opens the names this home was released before, those named with
+  `-name`, and a name a request asks for, each after its release. A
+  denied name is answered 403 to the request and never reaches the
+  server's status, which names what it could not serve by identifier
+  only.
+
+The home keeps one receipt per secret and governor tip, verified before
+it is kept, at most 1024 (the oldest go first). While the governor reads
+live, with no pending spend, at the tip of a receipt it already holds,
+that receipt answers and nothing is signed again; any other state asks
+the governor afresh.
+
+A member's `serve` refuses a value its last walk did not show current
+(`stale`) whatever `-refuse` says: the walk that failed may hide a
+removal. `-serve-stale` turns that off.
+
+The owner reads through its self wrap and asks nothing: it is the vault's
+own key.
 
 ## 9. The audit trail
 
@@ -1980,7 +2038,7 @@ the code that reads them is borg's own: its public Go packages `borgrec`
 and the wrap that releases an epoch's key to a member) and `reader`, at the
 tag `go.mod` pins. Nothing of them is copied or restated here. This
 contract's vectors are bound to borg's group by borg's golden vectors, kept
-unchanged under `internal/borgread/testdata`. bsecret pins bcommon v0.53.0 and borg v0.12.2.
+unchanged under `internal/borgread/testdata`. bsecret pins bcommon v0.53.0 and borg v0.13.1-0.20261218023852-d186d9c99c18.
 
 ## 17. Size and rate bounds
 

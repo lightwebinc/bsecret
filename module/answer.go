@@ -1,6 +1,7 @@
 package module
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -57,12 +58,19 @@ func (s *Service) Classify(ctx context.Context, service string, query []byte) (*
 	return &Classified{Q: q, Priced: !q.Class.Free && s.priced[q.Class.Name]}, nil
 }
 
-// HallsOf are the halls the rooted tokens of org's vaults in crypt name,
-// ascending.
-func (s *Service) HallsOf(crypt, org string) []string {
+// Governor is a borg organization a vault names: [hall, origin], the
+// vault record's keys 7 and 20.
+type Governor struct {
+	Hall   string
+	Origin [secrec.OriginLen]byte
+}
+
+// GovernorsOf are the governors the rooted tokens of org's vaults in crypt
+// name, ascending by hall then origin.
+func (s *Service) GovernorsOf(crypt, org string) []Governor {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	halls := map[string]bool{}
+	seen := map[Governor]bool{}
 	for id := range s.vaultsByOrg[crypt+"|"+org] {
 		v := s.vaults[vaultKey(crypt, org, id)]
 		if v == nil {
@@ -71,16 +79,21 @@ func (s *Service) HallsOf(crypt, org string) []string {
 		for _, ts := range v.bySeq {
 			for _, t := range ts {
 				if t.rooted {
-					halls[t.rec.Hall] = true
+					seen[Governor{Hall: t.rec.Hall, Origin: t.rec.Origin}] = true
 				}
 			}
 		}
 	}
-	out := make([]string, 0, len(halls))
-	for h := range halls {
-		out = append(out, h)
+	out := make([]Governor, 0, len(seen))
+	for g := range seen {
+		out = append(out, g)
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Hall != out[j].Hall {
+			return out[i].Hall < out[j].Hall
+		}
+		return bytes.Compare(out[i].Origin[:], out[j].Origin[:]) < 0
+	})
 	return out
 }
 

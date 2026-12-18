@@ -398,3 +398,31 @@ func NodeSpends(c *nodeapi.Sources, tip nodespend.Tip) reader.Spends {
 	}
 	return s
 }
+
+// GroupsOf are the groups of the governor [hall, origin] that hold key,
+// read through borg's reader as ReadGroup reads one group: the governor on
+// its canonical path against the reader's own headers, no going back. A
+// governor the hosts answer on an older path is a rollback Failure.
+func (gs *Groups) GroupsOf(ctx context.Context, hall string, origin [secrec.OriginLen]byte, key []byte) ([][secrec.GroupIDLen]byte, error) {
+	if origin == ([secrec.OriginLen]byte{}) {
+		return nil, errors.New("the vault names no governor origin")
+	}
+	rd, err := gs.Reader(hall)
+	if err != nil {
+		return nil, err
+	}
+	o, err := rd.Read(ctx, hall, origin)
+	if errors.Is(err, reader.ErrRollback) {
+		return nil, &Failure{Label: LabelRollback, Err: fmt.Errorf("the hosts of hall %s answer the governor %s on a path that drops a root step this host verified: %v", hall, OriginHex(origin), err)}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the governor %s in hall %s: %w", OriginHex(origin), hall, err)
+	}
+	ids, err := o.GroupsOf(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("the groups of the governor %s: %w", OriginHex(origin), err)
+	}
+	out := make([][secrec.GroupIDLen]byte, len(ids))
+	copy(out, ids)
+	return out, nil
+}

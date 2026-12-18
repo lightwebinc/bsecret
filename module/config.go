@@ -35,6 +35,7 @@ import (
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/headers"
 	"github.com/lightwebinc/bcommon/termsroute"
+	"github.com/lightwebinc/borg/hostclient"
 
 	"github.com/lightwebinc/bsecret/internal/secrec"
 )
@@ -80,8 +81,9 @@ type Config struct {
 	Response termsroute.ResponseBudgetConfig
 	Accept   termsroute.AcceptConfig
 	// Private are the private crypts and the organizations each is served
-	// to; HallURLs the borg hosts asked who is a member; MemberTTL how long
-	// an answer is kept.
+	// to; HallURLs the hosts of the governors' halls, two or more, which
+	// borg's reader reads against the host's chain view (BSECRET_ASSET_URL
+	// or BSECRET_CHAIN, ChainSpec); MemberTTL how long an answer is kept.
 	Private   map[string]map[string]bool
 	HallURLs  []string
 	MemberTTL time.Duration
@@ -328,8 +330,11 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 		if c.Listen == "" || c.PayeeKey == nil {
 			return nil, errors.New("BSECRET_PRIVATE makes crypts private: BSECRET_LISTEN (the terms route, where they are asked) and BSECRET_PAYEE_KEY (the route's BRC-104 identity) are required")
 		}
-		if len(c.HallURLs) == 0 {
-			return nil, errors.New("BSECRET_PRIVATE serves the members of the named organizations' groups: BSECRET_HALL_URL names the borg hosts asked who they are")
+		if len(c.HallURLs) < hostclient.MinHosts {
+			return nil, fmt.Errorf("BSECRET_PRIVATE serves the members of the governors' groups, which borg's reader reads from the governors' halls: BSECRET_HALL_URL names %d or more of their hosts, so that one host cannot answer alone", hostclient.MinHosts)
+		}
+		if c.ChainSpec() == "" {
+			return nil, errors.New("BSECRET_PRIVATE serves the members of the governors' groups, which borg's reader verifies against a spend source: set the chain view, BSECRET_ASSET_URL (the node's asset service) or BSECRET_CHAIN (woc:main or woc:test)")
 		}
 	}
 	charged := false
@@ -358,4 +363,16 @@ func CheckNoSync(raw string) error {
 		}
 	}
 	return nil
+}
+
+// ChainSpec is the host's chain view as the borg command line's chain
+// option spells it (nodeapi.ParseChain): asset:<BSECRET_ASSET_URL>, else
+// BSECRET_CHAIN; empty when neither is set.
+func (c *Config) ChainSpec() string {
+	switch {
+	case c.Accept.AssetURL != "":
+		return "asset:" + c.Accept.AssetURL
+	default:
+		return c.Accept.Chain
+	}
 }

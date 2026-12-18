@@ -20,6 +20,7 @@ import (
 	"github.com/lightwebinc/bcommon/termsroute"
 
 	"github.com/lightwebinc/bsecret/internal/secrec"
+	"github.com/lightwebinc/bsecret/internal/vread"
 )
 
 // Name is the module's name, as a host's module list names it.
@@ -34,6 +35,11 @@ const (
 
 // Build is the version the host logs; a binary sets it.
 var Build = "unversioned"
+
+// groupReader, when set, is the private gate's reader in place of the one
+// Mount builds from the configuration: a test's governor lives on a chain of
+// its own (testhost.Borg). Nothing outside tests sets it.
+var groupReader GroupReader
 
 // Mounted is the module for one configuration: the contract's Module, the
 // lookup service, and what Start runs.
@@ -140,7 +146,20 @@ func Mount(host bmodule.Host, c *Config, overlayTopics []string, journal Journal
 		return nil, err
 	}
 	if len(c.Private) > 0 {
-		members = NewMembers(MembersOptions{Crypts: c.Private, HallURLs: c.HallURLs, Halls: ls.HallsOf, Host: host, TTL: c.MemberTTL, Now: now})
+		gr := groupReader
+		if gr == nil {
+			hc, ok := hdrs.(*headers.Client)
+			if !ok {
+				return nil, errors.New("BSECRET_PRIVATE: borg's reader needs the configured header source (BSECRET_HEADERS_URL)")
+			}
+			chain, err := nodeapi.ParseChain(c.ChainSpec(), nodeapi.ChainOptions{WoCKey: c.Accept.WocKey, Headers: hc})
+			if err != nil {
+				return nil, fmt.Errorf("the chain view %s: %v", c.ChainSpec(), err)
+			}
+			hdr := vread.HeaderChain{Client: hc}
+			gr = &vread.Groups{Bases: c.HallURLs, Spends: vread.NodeSpends(chain, hdr), Headers: hdr}
+		}
+		members = NewMembers(MembersOptions{Crypts: c.Private, Governors: ls.GovernorsOf, Groups: gr, Host: host, TTL: c.MemberTTL, Now: now})
 		m.Gauge("bsecret_private_crypts", func() float64 { return float64(len(c.Private)) })
 		m.Gauge("bsecret_private_members_known", func() float64 { return float64(members.Size()) })
 	}

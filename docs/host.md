@@ -77,7 +77,7 @@ it again. A crypt is joined by replay (below).
 | `BSECRET_RESPONSES_PER_SEC` | 5 | signed responses a second one BRC-104 session is given; decimals allowed |
 | `BSECRET_RESPONSE_BURST` | 20 | the most signed responses one session is given at once |
 | `BSECRET_PRIVATE` | none | the private crypts and the organizations each is served to: `<crypt>=<org>[,<org>...]`, entries separated by `;`, each crypt one `BSECRET_CRYPTS` carries and each organization an identity key ([below](#keeping-a-crypt-private)) |
-| `BSECRET_HALL_URL` | none | the borg hosts asked who is a member of an organization's groups, a comma list of base URLs; required with `BSECRET_PRIVATE` |
+| `BSECRET_HALL_URL` | none | hosts of the governors' halls, which borg's reader reads each governor from, a comma list of two or more base URLs; required with `BSECRET_PRIVATE` (Go module only) |
 | `BSECRET_MEMBER_TTL` | 60 | seconds a membership answer is kept; at least 1 |
 | `BSECRET_ARCADE_URL` | none | arcade, which the host broadcasts each payment through before it answers (`POST /tx`, `GET /tx/<txid>`) |
 | `BSECRET_ASSET_URL` | none | the node's asset service: the spend view of a payment's inputs and the proof of a held or watched payment. Without arcade and a spend view (this, or `BSECRET_CHAIN`) every payment is held until it mines |
@@ -90,7 +90,8 @@ it again. A crypt is joined by replay (below).
 | `BSECRET_ACCEPT_WATCH` | `0s` | how long the host keeps watching for a conflict after arcade's acceptance before it answers |
 
 A price needs `BSECRET_LISTEN` and `BSECRET_PAYEE_KEY`, and so does a
-private crypt, with `BSECRET_HALL_URL`. Any mistake stops the host before
+private crypt, with two or more `BSECRET_HALL_URL` hosts and a chain view
+(`BSECRET_ASSET_URL` or `BSECRET_CHAIN`). Any mistake stops the host before
 its port opens.
 
 ### The header source
@@ -409,19 +410,25 @@ BSECRET_LISTEN=0.0.0.0:8443
 BSECRET_PAYEE_KEY=<64 hex characters: the route's BRC-104 identity>
 ```
 
-Membership is borg's: an asker who is a current member of any group of a
-named organization is served, not only of the group a vault is keyed to.
-For an asker that is not one of the organizations,
-the module asks each `BSECRET_HALL_URL` borg's `member-of` question for
-each hall the organization's vaults in the crypt name, as the host's index
-holds them; any host that answers a group is enough. The answer is kept for
-`BSECRET_MEMBER_TTL` seconds, so a member removed from every group is
-refused within that long. A borg host that does not answer leaves the asker
-refused, with a reason that says so, until one does. The borg host's word
-is taken as it answers, so name hosts you run: this host itself, when it
-loads borg's module and carries the hall, at its own base URL. An
-organization with no vault in the crypt yet is served, and its members are
-not, until the host holds a vault of it.
+Membership is borg's, and in borg version 2 no host says it: a borg host
+answers bytes, and who is a member is what a reader folds from them. For an
+asker that is not one of the organizations, the module reads each governor
+the organization's vaults in the crypt name, `[hall, origin]` (vault keys 7
+and 20, as the host's index holds them), through borg's reader: the hall's
+hosts (`BSECRET_HALL_URL`, two or more, so that one host cannot answer
+alone), the host's chain view as the spend source (`BSECRET_ASSET_URL`, else
+`BSECRET_CHAIN`, the borg command line's `chain` form) and its own headers.
+The asker is served when a group of a governor holds its key. The answer is
+kept for `BSECRET_MEMBER_TTL` seconds, so a member removed from every group
+is refused within that long. A governor that cannot be read, or whose hosts
+answer an older path than the host has verified, leaves the asker refused,
+with a reason that says so, until it can be read. An organization with no
+vault in the crypt yet is served, and its members are not, until the host
+holds a vault of it.
+
+The TypeScript host has no borg version 2 reader: it refuses to start with
+`BSECRET_PRIVATE` set, and names the Go module, rather than refuse every
+member.
 
 Readers set `lookup_auth = on` and name the crypt's hosts at a base URL
 whose `/lookup` and `/.well-known/auth` reach the terms route. Put the

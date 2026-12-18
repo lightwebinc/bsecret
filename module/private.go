@@ -1,36 +1,39 @@
 package module
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
+	"encoding/hex"
 	"fmt"
-	"io"
-	"net/http"
 	"sync"
 	"time"
 
 	bmodule "github.com/lightwebinc/bcommon/module"
 	"github.com/lightwebinc/bcommon/termsroute"
+	"github.com/lightwebinc/bsecret/internal/secrec"
 )
 
 // Private crypts (docs/host.md): a crypt this host serves only to the
 // organizations BSECRET_PRIVATE names for it and to the members of their
 // groups, every class through the terms route over BRC-104. The host's own
 // /lookup refuses every question about such a crypt, and so does the route
-// for an asker it cannot place. Who is a member is borg's: the hosts of the
-// halls the organization's vaults in the crypt name (BSECRET_HALL_URL) are
-// asked borg's member-of class for the asker. An answer is kept for
-// BSECRET_MEMBER_TTL; a host that does not answer refuses the asker until
-// one does. The asker is the identity key the route verified the request
-// under, carried in ctx (termsroute.Caller).
+// for an asker it cannot place.
+//
+// Who is a member is borg's, and in borg version 2 no host says it: a host
+// answers bytes, and membership is what a reader folds from them against
+// its own headers and spend source (borg docs/spec.md sections 9 and 10).
+// So the gate reads each governor the organization's vaults in the crypt
+// name, [hall, origin] (vault keys 7 and 20), through borg's reader over
+// the hall's hosts (BSECRET_HALL_URL, two or more), the host's chain view
+// (BSECRET_ASSET_URL or BSECRET_CHAIN) and its headers, and the asker is a member when a
+// group of a governor holds its key. An answer is kept for
+// BSECRET_MEMBER_TTL; a governor that cannot be read refuses the asker
+// until it can. The asker is the identity key the route verified the
+// request under, carried in ctx (termsroute.Caller).
 const (
 	// MaxMembers is the most askers whose membership is kept at once.
 	MaxMembers = 10000
-	// HallTimeout is how long a hall host is given to answer.
-	HallTimeout = 5 * time.Second
-	// MaxHallAnswer is the most bytes of a hall host's answer read.
-	MaxHallAnswer = 16 << 20
+	// ReadTimeout is how long one governor's read is given.
+	ReadTimeout = 30 * time.Second
 )
 
 // PrivateResults are the results the gate counts in bsecret_private_total.
@@ -46,26 +49,30 @@ type known struct {
 type MembersOptions struct {
 	// Crypts are the private crypts and the organizations each is served to.
 	Crypts map[string]map[string]bool
-	// HallURLs are borg hosts, asked member-of.
-	HallURLs []string
-	// Halls are the halls an organization's vaults in a crypt name, from
-	// the index.
-	Halls func(crypt, org string) []string
-	Host  bmodule.Host
-	TTL   time.Duration
-	// Client asks the hall hosts; http.DefaultClient with HallTimeout when nil.
-	Client *http.Client
+	// Governors are the governors an organization's vaults in a crypt
+	// name, from the index.
+	Governors func(crypt, org string) []Governor
+	// Groups reads a governor's groups that hold a key: borg's reader
+	// (vread.Groups).
+	Groups GroupReader
+	Host   bmodule.Host
+	TTL    time.Duration
 	Now    func() time.Time
+}
+
+// GroupReader is what the gate needs of borg's reader: the groups of the
+// governor [hall, origin] that hold key.
+type GroupReader interface {
+	GroupsOf(ctx context.Context, hall string, origin [secrec.OriginLen]byte, key []byte) ([][secrec.GroupIDLen]byte, error)
 }
 
 // Members is who a private crypt is served to.
 type Members struct {
-	o      MembersOptions
-	mu     sync.Mutex
-	known  map[string]*known
-	order  []string
-	client *http.Client
-	now    func() time.Time
+	o     MembersOptions
+	mu    sync.Mutex
+	known map[string]*known
+	order []string
+	now   func() time.Time
 }
 
 // NewMembers makes the gate.
@@ -76,10 +83,7 @@ func NewMembers(o MembersOptions) *Members {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	if o.Client == nil {
-		o.Client = &http.Client{Timeout: HallTimeout}
-	}
-	m := &Members{o: o, known: map[string]*known{}, client: o.Client, now: o.Now}
+	m := &Members{o: o, known: map[string]*known{}, now: o.Now}
 	for _, r := range PrivateResults {
 		o.Host.Metrics().Preset("bsecret_private_total", map[string]string{"result": r})
 	}
@@ -121,17 +125,15 @@ func (m *Members) Prime(ctx context.Context, identity string) {
 		failed := false
 	search:
 		for org := range orgs {
-			for _, hall := range m.o.Halls(c, org) {
-				for _, url := range m.o.HallURLs {
-					r := m.memberOf(ctx, url, hall, org, identity)
-					if r == 1 {
-						crypts[c] = true
-						failed = false
-						break search
-					}
-					if r < 0 {
-						failed = true
-					}
+			for _, g := range m.o.Governors(c, org) {
+				r := m.memberOf(ctx, g, identity)
+				if r == 1 {
+					crypts[c] = true
+					failed = false
+					break search
+				}
+				if r < 0 {
+					failed = true
 				}
 			}
 		}
@@ -162,35 +164,21 @@ func (m *Members) Prime(ctx context.Context, identity string) {
 	m.order = append(m.order, identity)
 }
 
-// memberOf is whether a hall host says identity is a member of a group of
-// org: 1 yes, 0 no, -1 when it could not say.
-func (m *Members) memberOf(ctx context.Context, url, hall, org, identity string) int {
-	body, _ := json.Marshal(map[string]any{"service": "ls_borg", "query": map[string]string{"hall": hall, "org": org, "memberOf": identity}})
-	ctx, cancel := context.WithTimeout(ctx, HallTimeout)
+// memberOf is whether a group of the governor g holds identity, as borg's
+// reader reads it: 1 yes, 0 no, -1 when the governor could not be read.
+func (m *Members) memberOf(ctx context.Context, g Governor, identity string) int {
+	key, err := hex.DecodeString(identity)
+	if err != nil || m.o.Groups == nil {
+		return -1
+	}
+	ctx, cancel := context.WithTimeout(ctx, ReadTimeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url+"/lookup", bytes.NewReader(body))
+	ids, err := m.o.Groups.GroupsOf(ctx, g.Hall, g.Origin, key)
 	if err != nil {
+		m.o.Host.Log("bsecret private crypt: a governor could not be read", map[string]any{"hall": g.Hall, "origin": hex.EncodeToString(g.Origin[:]), "err": err.Error()})
 		return -1
 	}
-	req.Header.Set("Content-Type", "application/json")
-	res, err := m.client.Do(req)
-	if err != nil {
-		m.o.Host.Log("bsecret private crypt: a hall host could not be asked", map[string]any{"url": url, "err": err.Error()})
-		return -1
-	}
-	defer func() { _ = res.Body.Close() }()
-	text, err := io.ReadAll(io.LimitReader(res.Body, MaxHallAnswer+1))
-	if err != nil || res.StatusCode != http.StatusOK || len(text) > MaxHallAnswer {
-		return -1
-	}
-	var a struct {
-		Type    string            `json:"type"`
-		Outputs []json.RawMessage `json:"outputs"`
-	}
-	if err := json.Unmarshal(text, &a); err != nil || a.Type != "output-list" || a.Outputs == nil {
-		return -1
-	}
-	if len(a.Outputs) > 0 {
+	if len(ids) > 0 {
 		return 1
 	}
 	return 0

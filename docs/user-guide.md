@@ -141,11 +141,11 @@ machine with no coin, and [examples.md](examples.md) on mainnet or testnet.
 
 ## 6. Setting up as the owner
 
-You need the organization's borg home, with the group created and, once,
-`borg org signer` run: that makes the organization's own signer key a
-member of every group, which is how the organization's tooling comes to
-hold each epoch's key. bsecret reads that key from borg's wrap each time
-it needs it, and keeps none on disk.
+You need the governor, the borg organization whose group keys the vault
+(its hall and origin, config keys `hall` and `origin`), with the group
+created and this home's key a member of it: that is how the owner's
+tooling comes to hold each epoch's key. bsecret reads that key from
+borg's wrap each time it needs it, and keeps none on disk.
 
 ```console
 $ bsecret init -borg ~/.borg          # a bsecret home around the same identity; prints the fund address
@@ -545,7 +545,9 @@ every endpoint answers.
 | `homelock: the home ... is leased to the host ...` (exit 2) | the home is used from another host | if nothing there uses it any more, run one command with `-take-lease` to move it here ([usage.md](usage.md#one-host-at-a-time)) |
 | `no host answers its carrier` (exit 3) | the vault lists it and no host holds it; proves nothing | `bsecret fill`, or the owner publishes it again |
 | `the vault's latest token ... is spent` on a write | another home moved the vault | `bsecret sync` |
-| `borg org signer` | the organization's signer key is not a member of the group | run `borg org signer` in the organization's borg home |
+| `must be a member of the group` | this home's key is not a member of the vault's group | add it to the group in the governor's borg tooling |
+| `no governor` | no `origin` is configured | set `origin` to the governor's origin |
+| `DENIES the release` (exit 1) | the governor grants this key no `bsecret/release/<name>` | the governor binds a role holding it to the key or its group |
 | `outbox` in `doctor` | something was built and not confirmed at every host | run any writing command: it publishes it first |
 | `tree ... signed for coin ... and not recorded as minted` in `doctor` | a command stopped while minting a funding tree | run any writing command: it asks the node and says what it found |
 | `fee input: ... no spendable output` (exit 2) | the home has no coin | send a payment to its fund address and `bsecret fund -txid <txid>` or `bsecret fund -beef FILE`. If it says coins are change not yet mined, or that a funding tree minted ahead still holds the coin, run the command again after a block |

@@ -93,11 +93,16 @@ type State struct {
 	// Seen is the latest token of each vault this identity verified as a
 	// reader: a host that answers an older one is answering an old state.
 	Seen []Seen `json:"seen,omitempty"`
-	// SeenGroups is the latest token of each group's chain this identity
-	// verified through borg's reader: hosts of the hall that answer the
-	// group only below it are answering an old state, in which a member
-	// since removed is still a member.
-	SeenGroups []SeenGroup `json:"seenGroups,omitempty"`
+	// Borg is what borg's reader has seen of each governor (its
+	// reader.Memory): hosts of the hall that answer a governor on a path
+	// that drops a root step it held, or a group below the gseq or epoch
+	// it saw, are answering an old state, in which a member since removed
+	// is still a member.
+	Borg *BorgMemory `json:"borg,omitempty"`
+
+	// Receipts are the governor's signed receipts of the releases this
+	// identity was given (vread.Release), oldest first.
+	Receipts []Receipt `json:"receipts,omitempty"`
 
 	// Payments are the payments this identity made for priced questions
 	// that have not mined yet, each as the BEEF the host was handed: the
@@ -260,8 +265,10 @@ type Vault struct {
 	ID    string `json:"id"`
 	Crypt string `json:"crypt"`
 	Name  string `json:"name"`
-	// Hall and Group name the borg group whose epochs key the vault.
+	// Hall, Origin and Group name the borg group whose epochs key the
+	// vault: group Group of the governor [Hall, Origin] (origin hex).
 	Hall   string   `json:"hall"`
+	Origin string   `json:"origin"`
 	Group  string   `json:"group"`
 	Anchor uint64   `json:"anchor"`
 	Labels []string `json:"labels"`
@@ -420,15 +427,47 @@ type Seen struct {
 	Txid  string `json:"txid"`
 }
 
-// SeenGroup is the latest token of one group's chain this identity
-// verified: borg's hall, the organization, and the chain borg's reader
-// names (a group id).
-type SeenGroup struct {
-	Hall  string `json:"hall"`
-	Org   string `json:"org"`
-	Chain string `json:"chain"`
-	Seq   uint64 `json:"seq"`
-	Txid  string `json:"txid"`
+// BorgMemory is borg's reader's memory, by governor ([hall, origin hex]).
+type BorgMemory struct {
+	Held  []BorgHeld  `json:"held,omitempty"`
+	Seen  []BorgSeen  `json:"seen,omitempty"`
+	Final []BorgFinal `json:"final,omitempty"`
+}
+
+// BorgHeld is the walk last accepted for a governor: txids, hex.
+type BorgHeld struct {
+	Hall   string   `json:"hall"`
+	Origin string   `json:"origin"`
+	Spine  []string `json:"spine"`
+	Steps  []string `json:"steps,omitempty"`
+	Tip    string   `json:"tip"`
+}
+
+// BorgSeen is the highest gseq and epoch seen of one group.
+type BorgSeen struct {
+	Hall   string `json:"hall"`
+	Origin string `json:"origin"`
+	Group  string `json:"group"`
+	GSeq   uint64 `json:"gseq"`
+	Epoch  uint64 `json:"epoch"`
+}
+
+// BorgFinal is a recovery anchor's final answer: spent by By, or unspent
+// for good.
+type BorgFinal struct {
+	Outpoint string `json:"outpoint"`
+	By       string `json:"by,omitempty"`
+	Spent    bool   `json:"spent"`
+}
+
+// Receipt is one release the governor allowed: its signed receipt (borg's
+// receipt record and the signature over it, hex) and what it released.
+type Receipt struct {
+	Vault     string `json:"vault"`
+	Secret    string `json:"secret"`
+	Version   uint64 `json:"version"`
+	Record    string `json:"record"`
+	Signature string `json:"signature"`
 }
 
 // Payment is a payment this identity made that has not mined yet.
@@ -650,36 +689,6 @@ func (s *State) See(v Seen) {
 // mined, so a reorganization displaced it (spec section 14).
 func (s *State) Forget(crypt, org, vault string) {
 	s.Seen = slices.DeleteFunc(s.Seen, func(x Seen) bool { return x.Crypt == crypt && x.Org == org && x.Vault == vault })
-}
-
-// SeenGroupOf is the latest token of a group's chain this identity
-// verified, or nil.
-func (s *State) SeenGroupOf(hall, org, chain string) *SeenGroup {
-	for i := range s.SeenGroups {
-		x := &s.SeenGroups[i]
-		if x.Hall == hall && x.Org == org && x.Chain == chain {
-			return x
-		}
-	}
-	return nil
-}
-
-// SeeGroup records a verified latest token of a group's chain, never
-// moving the group backwards.
-func (s *State) SeeGroup(v SeenGroup) {
-	if old := s.SeenGroupOf(v.Hall, v.Org, v.Chain); old != nil {
-		if v.Seq >= old.Seq {
-			*old = v
-		}
-		return
-	}
-	s.SeenGroups = append(s.SeenGroups, v)
-}
-
-// ForgetGroup drops what was seen of a group's chain: the token remembered
-// is no longer mined, so a reorganization displaced it.
-func (s *State) ForgetGroup(hall, org, chain string) {
-	s.SeenGroups = slices.DeleteFunc(s.SeenGroups, func(x SeenGroup) bool { return x.Hall == hall && x.Org == org && x.Chain == chain })
 }
 
 // WriteAtomic writes data to path through a temporary file in the same

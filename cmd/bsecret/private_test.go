@@ -31,9 +31,8 @@ func TestPrivateCryptIsAskedOverBRC104(t *testing.T) {
 		return s.URL
 	}
 	pa, pb := serve(h.a, 0x41), serve(h.b, 0x42)
-	// The group's hall stays on the hosts' own lookup; the crypt's
-	// questions go to the routes.
-	h.env["BSECRET_HALL_HOSTS"] = h.aS.URL + "," + h.bS.URL
+	// The governor's hall stays on its own hosts; the crypt's questions go
+	// to the routes.
 	h.env["BSECRET_HOSTS"] = pa + "," + pb
 
 	// Without BRC-104 the hosts refuse every question about the crypt.

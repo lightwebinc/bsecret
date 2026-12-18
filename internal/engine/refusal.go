@@ -10,9 +10,8 @@ import (
 	"github.com/lightwebinc/bcommon/chainview"
 	"github.com/lightwebinc/bcommon/termsafe"
 
-	"github.com/lightwebinc/borg/reader"
-
 	"github.com/lightwebinc/bsecret/internal/state"
+	"github.com/lightwebinc/bsecret/internal/vread"
 )
 
 // A sweep the network will not mine is not in flight any more: waiting for
@@ -79,7 +78,7 @@ func (e *Engine) failSweep(ctx context.Context, sw *state.Sweep, why string) err
 		by, err := "", errors.New("no node is configured")
 		if e.Legs.Chain != nil {
 			by, err = e.Legs.Chain.Spender(ctx, f.TxID, f.Vout)
-			err = reader.QuietSpend(err)
+			err = vread.QuietSpend(err)
 		}
 		switch {
 		case err != nil:

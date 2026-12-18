@@ -56,6 +56,8 @@ func TestEnrollAMachine(t *testing.T) {
 	if err := h.borg.Add(h.group, h.keys["web"]); err != nil {
 		t.Fatal(err)
 	}
+	// An add begins an epoch (borg version 2): the vault re-keys under it.
+	h.must("org", "rotate", "-same-all")
 	if r := h.must("web", "enroll", "wait", "-timeout", "0"); !strings.Contains(r.stdout, "enrolled    a member of group "+h.group) {
 		t.Fatalf("wait:\n%s\n%s", r.stdout, r.stderr)
 	}

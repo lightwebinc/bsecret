@@ -18,10 +18,8 @@ import (
 	"github.com/lightwebinc/bcommon/carrier"
 	"github.com/lightwebinc/bcommon/homelock"
 
-	"github.com/lightwebinc/borg/borgrec"
-	"github.com/lightwebinc/borg/reader"
-
 	"github.com/lightwebinc/bcommon/unicast"
+	"github.com/lightwebinc/borg/hostclient"
 	"github.com/lightwebinc/bsecret/internal/engine"
 	"github.com/lightwebinc/bsecret/internal/limits"
 	"github.com/lightwebinc/bsecret/internal/secrec"
@@ -171,7 +169,7 @@ func TestSyncLearnsUnlistedVersions(t *testing.T) {
 	h.vault("-anchor", "interval")
 	h.put("svc/token", "t1")
 	h.put("svc/token", "t2", "-defer")
-	h.identity("org2", true, "-borg", h.borg.Home)
+	h.identity("org2", true, "-borg", filepath.Join(h.dir, "org"))
 	if r := h.must("org2", "sync"); !strings.Contains(r.stdout, "unlisted 1 version(s)") {
 		t.Fatalf("sync:\n%s\n%s", r.stdout, r.stderr)
 	}
@@ -412,7 +410,7 @@ func TestALostTransitionDoesNotStopOtherWork(t *testing.T) {
 	h.mustIn("org", "tok", "-vault", other, "put", "api/token")
 	// A second home of the organization, with coin and funding trees of
 	// its own, caught up by sync.
-	h.identity("org2", true, "-borg", h.borg.Home)
+	h.identity("org2", true, "-borg", filepath.Join(h.dir, "org"))
 	h.must("org2", "sync")
 	tipA, tipB := h.tipOf(one), h.tipOf(other)
 	// The first home's transition of the first vault is persisted and not
@@ -603,7 +601,7 @@ func (h *harness) namedVault(group, name string) (string, error) {
 		h.t.Fatalf("%v\n%s", err, errb)
 	}
 	defer w.close(ctx, g)
-	gid, err := reader.ParseGroup(group)
+	gid, err := vread.ParseGroup(group)
 	if err != nil {
 		h.t.Fatal(err)
 	}
@@ -708,10 +706,12 @@ func TestUsageNamesNoMissingFlag(t *testing.T) {
 	}
 }
 
-// A value is reported current only while the group's latest token, as the
-// hall's hosts answer it, is unspent per the node: hosts that withhold a
-// removal do not get an exposed value read as current.
-func TestAWithheldRemovalIsNotCurrent(t *testing.T) {
+// Hall hosts that withhold the governor's step that removed a member do
+// not get the older state read: the spend source names the step, so the
+// governor's walk does not verify without it. A reader and a writer stop,
+// incomplete (exit 3), and write nothing; the removed member's old epoch
+// is never read as current.
+func TestAWithheldRemovalIsNotRead(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.vault()
@@ -722,54 +722,18 @@ func TestAWithheldRemovalIsNotCurrent(t *testing.T) {
 	if err := h.borg.Remove(h.group, h.keys["bob"]); err != nil {
 		t.Fatal(err)
 	}
-	removal := h.borg.LatestToken(h.group)
-	h.a.ForgetHall(removal)
-	h.b.ForgetHall(removal)
-	r := h.must("alice", "get", "db/password")
-	if strings.Contains(r.stderr, "anchored, current") || !strings.Contains(r.stderr, "not known to be current") || !strings.Contains(r.stderr, "the group may have removed a member since") {
-		t.Fatalf("with the removal withheld:\n%s", r.stderr)
-	}
-	r = h.run("alice", "", "get", "db/password", "-strict")
-	if r.code != exitIncomplete || r.stdout != "" {
-		t.Fatalf("-strict with the removal withheld: exit %d %q\n%s", r.code, r.stdout, r.stderr)
-	}
-}
-
-// A home remembers the latest token of the vault's group it verified, as
-// it remembers the vault's. Hosts of the hall that then answer the group
-// without its latest token, the removal, answer a group in which the
-// removed member still is one and every token of which verifies: a reader
-// and a writer that saw the removal refuse it (rollback), where a reader
-// that never did has only the node's word that the token answered is
-// spent.
-func TestAGroupRolledBackIsRefused(t *testing.T) {
-	t.Parallel()
-	h := newHarness(t)
-	h.vault()
-	h.put("db/password", "one")
-	if err := h.borg.Remove(h.group, h.keys["bob"]); err != nil {
-		t.Fatal(err)
-	}
-	h.must("org", "rotate", "-same-all")
-	if r := h.must("alice", "get", "db/password"); r.stdout != "one" || !strings.Contains(r.stderr, "settled at epoch 1") {
-		t.Fatalf("alice after the rotation: %q\n%s", r.stdout, r.stderr)
-	}
-	removal := h.borg.LatestToken(h.group)
-	h.a.ForgetHall(removal)
-	h.b.ForgetHall(removal)
-	// The reader that verified the removal refuses the older group, and
-	// writes no value.
+	h.borg.WithholdTip()
 	r := h.run("alice", "", "get", "db/password")
-	h.want(r, exitRefused, "rollback")
-	if r.stdout != "" || !strings.Contains(r.stderr, "an older state of the group") {
-		t.Fatalf("a group rolled back: %q\n%s", r.stdout, r.stderr)
+	if r.code != exitIncomplete || r.stdout != "" || !strings.Contains(r.stderr, "unverified") {
+		t.Fatalf("with the removal withheld: exit %d %q\n%s", r.code, r.stdout, r.stderr)
 	}
-	h.want(h.run("alice", "", "list"), exitRefused, "rollback")
+	h.want(h.run("alice", "", "list"), exitIncomplete, "unverified")
 	// So does the writer, before it builds anything.
-	r = h.run("org", "two", "put", "db/password")
-	h.want(r, exitRefused, "rollback")
-	// Nothing was forgotten: the node says the removal is mined.
-	h.want(h.run("alice", "", "get", "db/password"), exitRefused, "rollback")
+	before := len(h.a.Txids("token"))
+	h.want(h.run("org", "two", "put", "db/password"), exitIncomplete, "unverified")
+	if len(h.a.Txids("token")) != before {
+		t.Fatal("a token was built on a governor that did not verify")
+	}
 }
 
 // A home whose one coin paid for its chain tree holds only the tree's own
@@ -780,12 +744,9 @@ func TestAGroupRolledBackIsRefused(t *testing.T) {
 func TestAFirstTokenNeverSpendsItsTreesChange(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	borg, err := testhost.NewBorg(filepath.Join(h.dir, "borg-org"), h.chainS.URL, h.a, h.b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.borg = borg
-	org := h.identity("org", false, "-borg", borg.Home)
+	borg := h.governor()
+	org := h.identity("org", false)
+	var err error
 	h.must("org", "fund", "-blocks", "1")
 	// The blocks that mature the owner's one coin pay another home, so
 	// the owner holds one coin and no more.
@@ -797,7 +758,7 @@ func TestAFirstTokenNeverSpendsItsTreesChange(t *testing.T) {
 	h.b.Carry(h.crypt)
 	h.env["BSECRET_CRYPT"], h.env["BSECRET_HALL"], h.env["BSECRET_ORG"] = h.crypt, borg.Hall, org
 	h.identity("alice", false)
-	if h.group, err = borg.CreateGroup("engineering", h.keys["alice"]); err != nil {
+	if h.group, err = borg.CreateGroup("engineering", h.keys["org"], h.keys["alice"]); err != nil {
 		t.Fatal(err)
 	}
 	r = h.must("org", "vault", "create", h.group, "-name", "ops")
@@ -851,12 +812,9 @@ func TestAFirstTokenNeverSpendsItsTreesChange(t *testing.T) {
 func TestATreeMintedAheadDoesNotEmptyTheWallet(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
-	borg, err := testhost.NewBorg(filepath.Join(h.dir, "borg-org"), h.chainS.URL, h.a, h.b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	h.borg = borg
-	org := h.identity("org", false, "-borg", borg.Home)
+	borg := h.governor()
+	org := h.identity("org", false)
+	var err error
 	h.must("org", "fund", "-blocks", "1")
 	h.identity("miner", false)
 	h.must("miner", "fund", "-blocks", "100")
@@ -866,7 +824,7 @@ func TestATreeMintedAheadDoesNotEmptyTheWallet(t *testing.T) {
 	h.b.Carry(h.crypt)
 	h.env["BSECRET_CRYPT"], h.env["BSECRET_HALL"], h.env["BSECRET_ORG"] = h.crypt, borg.Hall, org
 	h.identity("alice", false)
-	if h.group, err = borg.CreateGroup("engineering", h.keys["alice"]); err != nil {
+	if h.group, err = borg.CreateGroup("engineering", h.keys["org"], h.keys["alice"]); err != nil {
 		t.Fatal(err)
 	}
 	h.must("org", "vault", "create", h.group, "-name", "ops")
@@ -905,10 +863,10 @@ func TestATreeMintedAheadDoesNotEmptyTheWallet(t *testing.T) {
 }
 
 // A member whose wrap of the epoch's key no host of the hall answers was
-// refused nothing: the read is incomplete (exit 3), not undecryptable. A
-// host of the hall that answers a wrap that does not verify is named. A key
-// that was never a member of the epoch holds no key to try, and is told so
-// (exit 1).
+// refused nothing: the read is incomplete (exit 3), not undecryptable. One
+// honest hall host is enough to read beside one that serves other bytes
+// for the wrap, whose answer is not used. A key that was never a member of
+// the epoch holds no key to try, and is told so (exit 1).
 func TestAMemberWhoseWrapNoHostAnswers(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
@@ -917,29 +875,30 @@ func TestAMemberWhoseWrapNoHostAnswers(t *testing.T) {
 	if r := h.must("alice", "get", "db/password"); r.stdout != "one" {
 		t.Fatalf("alice: %q\n%s", r.stdout, r.stderr)
 	}
-	wraps := func(q *borgrec.Question) bool { return q.Class.Name == "wrap" || q.Class.Name == "wraps" }
 	// Both hosts withhold every wrap.
-	withhold := func(q *borgrec.Question, outs []testhost.Output) []testhost.Output {
-		if wraps(q) {
+	withhold := func(q hostclient.Question, outs []testhost.BorgOutput) []testhost.BorgOutput {
+		if h.borg.IsWrap(q) {
 			return nil
 		}
 		return outs
 	}
-	h.a.RewriteBorg, h.b.RewriteBorg = withhold, withhold
+	h.borg.SetRewrite(0, withhold)
+	h.borg.SetRewrite(1, withhold)
 	r := h.run("alice", "", "get", "db/password")
-	if r.code != exitIncomplete || r.stdout != "" || !strings.Contains(r.stderr, "this key was a member of epoch 0 by the group's own chain, and no host of the hall answers a wrap") ||
+	if r.code != exitIncomplete || r.stdout != "" || !strings.Contains(r.stderr, "this key was a member of epoch 0 by the group's own line, and no host of the hall answers a current wrap") ||
 		strings.Contains(r.stderr, "undecryptable") {
 		t.Fatalf("a member whose wrap is withheld: exit %d\n%s\n%s", r.code, r.stdout, r.stderr)
 	}
 	if r := h.run("alice", "", "list"); !strings.Contains(r.stdout, "no host of the hall answers this key's wrap of its epoch") {
 		t.Fatalf("list, the wrap withheld:\n%s\n%s", r.stdout, r.stderr)
 	}
-	// Host a serves other bytes for every wrap; host b still withholds.
-	h.a.RewriteBorg = func(q *borgrec.Question, outs []testhost.Output) []testhost.Output {
-		if !wraps(q) {
+	// Host a serves other bytes for every wrap; host b still withholds:
+	// nothing opens.
+	lie := func(q hostclient.Question, outs []testhost.BorgOutput) []testhost.BorgOutput {
+		if !h.borg.IsWrap(q) {
 			return outs
 		}
-		lied := make([]testhost.Output, len(outs))
+		lied := make([]testhost.BorgOutput, len(outs))
 		for i, o := range outs {
 			lied[i] = o
 			lied[i].Beef = append([]byte(nil), o.Beef...)
@@ -947,40 +906,32 @@ func TestAMemberWhoseWrapNoHostAnswers(t *testing.T) {
 		}
 		return lied
 	}
+	h.borg.SetRewrite(0, lie)
 	r = h.run("alice", "", "get", "db/password")
-	if r.code != exitIncomplete || r.stdout != "" || !strings.Contains(r.stderr, "hall host "+h.aS.URL+" answered wrap carrier") ||
-		!strings.Contains(r.stderr, "which does not verify") {
+	if r.code != exitIncomplete || r.stdout != "" || strings.Contains(r.stderr, "undecryptable") {
 		t.Fatalf("a member whose wrap a host substituted: exit %d\n%s\n%s", r.code, r.stdout, r.stderr)
 	}
-	// One honest host of the hall is enough to read, and the host that lied
-	// beside it is still named: the read is incomplete (exit 3).
-	h.b.RewriteBorg = nil
-	r = h.run("alice", "", "get", "db/password")
-	if r.code != exitIncomplete || r.stdout != "one" || !strings.Contains(r.stderr, "hall host "+h.aS.URL+": REFUSED wrap carrier") ||
-		strings.Contains(r.stderr, "hall host "+h.bS.URL) {
+	// One honest host of the hall is enough to read beside the one that
+	// lies.
+	h.borg.SetRewrite(1, nil)
+	if r := h.run("alice", "", "get", "db/password"); r.stdout != "one" {
 		t.Fatalf("alice, one hall host honest and one lying: exit %d %q\n%s", r.code, r.stdout, r.stderr)
 	}
-	if r := h.run("alice", "", "list"); r.code != exitIncomplete || !strings.Contains(r.stdout, "db/password") ||
-		!strings.Contains(r.stderr, "hall host "+h.aS.URL+": REFUSED wrap carrier") {
-		t.Fatalf("list, one hall host honest and one lying: exit %d\n%s\n%s", r.code, r.stdout, r.stderr)
-	}
-	// Both honest: nothing to name.
-	h.a.RewriteBorg = nil
+	// Both honest.
+	h.borg.SetRewrite(0, nil)
 	if r := h.must("alice", "get", "db/password"); r.stdout != "one" || strings.Contains(r.stderr, "REFUSED") {
 		t.Fatalf("alice, both hall hosts honest: %q\n%s", r.stdout, r.stderr)
 	}
 	// A key the group never named.
 	h.identity("dave", false)
-	h.want(h.run("dave", "", "get", "db/password"), exitRefused, "undecryptable: this key holds no key of epoch 0")
+	h.want(h.run("dave", "", "get", "db/password"), exitRefused, "DENIES the release")
 }
 
-// A hall host that floods its answers past borg's bound (borg v0.1.7: 128
-// outputs to one question, 16 tokens to one seq) is named overfull, and
-// the read is incomplete (exit 3): what it answered past the bound is not
-// read. What was read below the bound is used, so the value is still read,
-// from it or from the honest host beside it. A flood is not a carrier that
-// does not verify, and is not worded as one.
-func TestAFloodingHallHostIsNamedOverfull(t *testing.T) {
+// A hall host that floods its answers past borg's bound (hostclient's
+// MaxOutputs) is an error for that host: what it answered is not read, and
+// the value is read from the honest host beside it. Both flooding, nothing
+// is read.
+func TestAFloodingHallHostIsNotRead(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.vault()
@@ -988,63 +939,27 @@ func TestAFloodingHallHostIsNamedOverfull(t *testing.T) {
 	if r := h.must("alice", "get", "db/password"); r.stdout != "one" {
 		t.Fatalf("alice: %q\n%s", r.stdout, r.stderr)
 	}
-	flood := func(n int) func(*borgrec.Question, []testhost.Output) []testhost.Output {
-		return func(q *borgrec.Question, outs []testhost.Output) []testhost.Output {
-			if len(outs) == 0 {
-				return outs
-			}
-			k := 0
-			switch q.Class.Name {
-			case "wrap":
-				k = n
-			case "group-seq":
-				k = 40
-			default:
-				return outs
-			}
-			flooded := append([]testhost.Output(nil), outs...)
-			for len(flooded) < k {
-				flooded = append(flooded, outs[len(flooded)%len(outs)])
-			}
-			return flooded
+	flood := func(_ hostclient.Question, outs []testhost.BorgOutput) []testhost.BorgOutput {
+		if len(outs) == 0 {
+			return outs
 		}
+		flooded := append([]testhost.BorgOutput(nil), outs...)
+		for len(flooded) <= hostclient.MaxOutputs {
+			flooded = append(flooded, outs[len(flooded)%len(outs)])
+		}
+		return flooded
 	}
-	overfull := "hall host " + h.aS.URL + ": OVERFULL: its answer is over borg's bound"
-	// Host a floods; host b is honest. The member reads, and host a is
-	// named.
-	h.a.RewriteBorg = flood(200)
-	r := h.run("alice", "", "get", "db/password")
-	if r.code != exitIncomplete || r.stdout != "one" || !strings.Contains(r.stderr, overfull) ||
-		!strings.Contains(r.stderr, "over the bound of 128") || !strings.Contains(r.stderr, "over the bound of 16") ||
-		strings.Contains(r.stderr, "does not verify") || strings.Contains(r.stderr, "hall host "+h.bS.URL) {
+	h.borg.SetRewrite(0, flood)
+	if r := h.run("alice", "", "get", "db/password"); r.stdout != "one" {
 		t.Fatalf("alice, hall host a flooding: exit %d %q\n%s", r.code, r.stdout, r.stderr)
 	}
-	// The owner reads through its self wrap, and the group's chain is still
-	// read from a flooded answer: named, incomplete.
-	r = h.run("org", "", "get", "db/password")
-	if r.code != exitIncomplete || r.stdout != "one" || !strings.Contains(r.stderr, overfull) {
-		t.Fatalf("org, hall host a flooding: exit %d %q\n%s", r.code, r.stdout, r.stderr)
-	}
-	if r := h.run("alice", "", "list"); r.code != exitIncomplete || !strings.Contains(r.stdout, "db/password") || !strings.Contains(r.stderr, overfull) {
-		t.Fatalf("list, hall host a flooding: exit %d\n%s\n%s", r.code, r.stdout, r.stderr)
-	}
-	// Both hosts flood: the member's wrap is the first of each answer, so
-	// the key still opens; both are named, and the read is incomplete.
-	h.b.RewriteBorg = flood(129)
-	r = h.run("alice", "", "get", "db/password")
-	if r.code != exitIncomplete || r.stdout != "one" || !strings.Contains(r.stderr, overfull) ||
-		!strings.Contains(r.stderr, "hall host "+h.bS.URL+": OVERFULL") {
+	h.borg.SetRewrite(1, flood)
+	if r := h.run("alice", "", "get", "db/password"); r.code != exitIncomplete || r.stdout != "" {
 		t.Fatalf("alice, both hall hosts flooding: exit %d %q\n%s", r.code, r.stdout, r.stderr)
 	}
-	// A page exactly at the bound is no fault.
-	h.a.RewriteBorg, h.b.RewriteBorg = flood(128), nil
-	r = h.run("alice", "", "get", "db/password")
-	if r.stdout != "one" || strings.Contains(r.stderr, "over the bound of 128") {
-		t.Fatalf("alice, a page at the bound: exit %d %q\n%s", r.code, r.stdout, r.stderr)
-	}
-	// Both honest: nothing to name.
-	h.a.RewriteBorg = nil
-	if r := h.must("alice", "get", "db/password"); r.stdout != "one" || strings.Contains(r.stderr, "OVERFULL") {
+	h.borg.SetRewrite(0, nil)
+	h.borg.SetRewrite(1, nil)
+	if r := h.must("alice", "get", "db/password"); r.stdout != "one" {
 		t.Fatalf("alice, both hall hosts honest: %q\n%s", r.stdout, r.stderr)
 	}
 }

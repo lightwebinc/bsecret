@@ -12,8 +12,16 @@ until 1.0, a minor release may change the configuration.
   the vault's governor, the borg version 2 organization `[hall, origin]`
   whose group keys the vault. Keys 21 and above are now the unknown ones. A
   vault record without key 20 is refused `missing`. Every vector is
-  regenerated. Part of the move to borg version 2: until the engine names a
-  governor, a vault it creates carries a zero origin.
+  regenerated.
+- **Breaking:** bsecret reads groups through borg version 2 (`reader`,
+  `hostclient`, `nodespend`). The vault's governor comes from the new
+  `origin` configuration key; a vault is not created without one. Each
+  device opens with its own wallet as a member of the group: the
+  organization signer key and the `key` and `release` commands that used
+  it are gone. A release asks borg's strict `enforce` for
+  `bsecret/release/<name>` before any key opens, and keeps the signed
+  receipt in state. A member added to a group begins a new epoch, so the
+  vault re-keys before the new member reads.
 
 ## 0.11.1 - 2026-12-17
 

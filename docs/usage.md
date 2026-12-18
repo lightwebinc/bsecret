@@ -23,7 +23,7 @@ payments the host recorded.
   bsecret home (the owner)                               hosts of the crypt (tm_bsecret_<crypt>, ls_bsecret)
   ────────────────────────                               ──────────────────────────────────────────────────
   init -borg DIR ─▶ fund ─▶ vault create <group> ──────▶ vault token seq 0, mined, with its chain tree
-        ◀── borg's reader: the group's chain, the epoch key (the wrap to the signer key)
+        ◀── borg's reader: the governor's chain and the group, the epoch key (the wrap to this home's own key)
   put <name> ─▶ a carrier (ciphertext, both wraps) ────▶ facade (plane) or each host (unicast)
                a vault token listing it, mined ────────▶ facade and every host named
   rotate ─▶ acknowledge the new epoch, re-key or retire everything stale; sweep the old versions
@@ -80,14 +80,19 @@ none of borg's work and keeps none of borg's state.
   every token against `header_url`, as any reader of the group does. No
   borg state file is read.
 - **Epoch keys come from borg's wraps.** A member opens the key of the
-  epoch a record names from the wrap borg made to it. The owner opens it
-  from the wrap borg made to the organization's **signer key**, the key
-  borg derives from the organization's identity key and keeps a member of
-  every group once `borg org signer` has run. So run `borg org signer`
-  once, in the organization's borg home, before `bsecret vault create`:
-  without it the organization holds no wrap, and bsecret refuses to create
+  epoch a record names from the wrap borg made to it. The owner is a
+  member too: under borg version 2 there is no organization signer key,
+  and every device that writes is a member of the group in its own right,
+  opening with its own wallet. So add the owner's key to the group before
+  `bsecret vault create`: without a wrap to it, bsecret refuses to create
   a vault it could not write to. bsecret keeps no epoch key on disk: it
   opens the wrap each time.
+- **The governor decides each release.** A vault names its governor, the
+  borg organization `[hall, origin]` whose group keys it (config keys
+  `hall` and `origin`). A member's `get`, and each value `serve` hands
+  out, first asks the governor, through borg's strict enforce, for
+  `bsecret/release/<name>`; the signed receipt is kept in the home. A
+  deny opens nothing (spec section 8.6).
 - **The removal is borg's, the rotation is bsecret's.** A revoke is three
   steps: `bsecret rotate -check` (is there a choice for every secret?),
   `borg org remove <key> -group G` (the removal, a new epoch), then
@@ -250,7 +255,8 @@ that its permission policy can be set:
 | `getPublicKey`, `createSignature` | `[1, "bsecret"]`, `vault`, `secret`, `chain` | anyone | every vault token, carrier and funding tree output |
 | `getPublicKey`, `createSignature` | `[1, "bsecret"]`, `fund` | self | the fund address, and spending the pool |
 | `encrypt`, `decrypt` | `[2, "bsecret self"]`, a content id | self | the self wrap of every content key, and reading it back |
-| `decrypt` | `[2, "keyed content release"]`, borg's key id | the organization's signer key | opening each epoch's key from borg's wrap to the signer key: the wallet released that wrap, so it opens it from the releaser's side, and no private key leaves it |
+| `decrypt` | `[2, "keyed content release"]`, borg's key id | the wrap's issuer | opening each epoch's key from borg's wrap to this home's own key |
+| `getPublicKey`, `createSignature` | borg's receipt derivation | anyone | signing the governor's release receipt (spec section 8.6) |
 | `createSignature` | `[1, "bsecret"]`, `enroll` | anyone | a member's join request (`enroll request`) |
 | `createAction`, `signAction`, `abortAction` | label `purse payment` | none | a priced question's payment (below) |
 

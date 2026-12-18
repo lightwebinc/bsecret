@@ -23,8 +23,6 @@ import (
 
 	"github.com/lightwebinc/bcommon/termsafe"
 
-	"github.com/lightwebinc/borg/reader"
-
 	"github.com/lightwebinc/bsecret/internal/config"
 	"github.com/lightwebinc/bsecret/internal/secrec"
 	"github.com/lightwebinc/bsecret/internal/vread"
@@ -90,6 +88,7 @@ type joinRequest struct {
 	Crypt   string `json:"crypt,omitempty"`
 	Vault   string `json:"vault,omitempty"`
 	Hall    string `json:"hall,omitempty"`
+	Origin  string `json:"origin,omitempty"`
 	Group   string `json:"group,omitempty"`
 	Key     string `json:"key"`
 	Label   string `json:"label,omitempty"`
@@ -147,11 +146,14 @@ func parseJoin(line string) (*joinRequest, *ec.PublicKey, error) {
 	switch {
 	case r.Vault != "" && (!config.IsHex32(r.Vault) || r.Crypt == "" || secrec.CheckCrypt(r.Crypt) != nil):
 		return nil, nil, errors.New("the request names a vault that is not 64 hex digits, or no crypt")
-	case r.Vault == "" && (r.Group == "" || r.Hall == ""):
-		return nil, nil, errors.New("the request names neither a vault nor a group and its hall")
+	case r.Vault == "" && (r.Group == "" || r.Hall == "" || r.Origin == ""):
+		return nil, nil, errors.New("the request names neither a vault nor a group with its hall and governor origin")
 	case r.Group != "":
-		if _, err := reader.ParseGroup(r.Group); err != nil {
+		if _, err := vread.ParseGroup(r.Group); err != nil {
 			return nil, nil, fmt.Errorf("the request's group: %v", err)
+		}
+		if _, err := vread.ParseOrigin(r.Origin); err != nil {
+			return nil, nil, fmt.Errorf("the request's governor: %v", err)
 		}
 	}
 	if len(r.Label) > maxLabel || !utf8.ValidString(r.Label) || termsafe.Text(r.Label) != r.Label {
@@ -238,13 +240,13 @@ func (g *global) enrollRequest(ctx context.Context, args []string) error {
 	}
 	r := joinRequest{V: 1, Network: g.cfg.Network, Org: g.cfg.Org, Key: s.IdentityHex(), Label: *label, At: time.Now().Unix()}
 	if *group != "" {
-		if _, err := reader.ParseGroup(*group); err != nil {
+		if _, err := vread.ParseGroup(*group); err != nil {
 			return usage("-group is a group's identifier, 32 hex digits: %v", err)
 		}
-		if *hall == "" {
-			return usage("-group needs the group's hall (-hall, or config key hall)")
+		if *hall == "" || g.cfg.Origin == "" {
+			return usage("-group needs the group's hall (-hall, or config key hall) and its governor's origin (config key origin)")
 		}
-		r.Group, r.Hall = *group, *hall
+		r.Group, r.Hall, r.Origin = *group, *hall, g.cfg.Origin
 	} else {
 		t, err := g.readTarget(ctx, true)
 		if err != nil {
@@ -420,14 +422,10 @@ func (g *global) enrollWait(ctx context.Context, args []string) error {
 	if r.Key != s.IdentityHex() {
 		return usage("the request this home kept names %s, not this home's key %s", r.Key, s.IdentityHex())
 	}
-	org, err := parseKey("org", r.Org)
-	if err != nil {
-		return err
-	}
 	me := s.Identity.Compressed()
 	end := time.Now().Add(*timeout)
 	for {
-		ok, why, err := g.enrolled(ctx, r, org, s, me)
+		ok, why, err := g.enrolled(ctx, r, s, me)
 		if err != nil {
 			return err
 		}
@@ -451,8 +449,8 @@ func (g *global) enrollWait(ctx context.Context, args []string) error {
 
 // enrolled reads the request's group: whether this key is one of its
 // members, and opens its current epoch's key.
-func (g *global) enrolled(ctx context.Context, r joinRequest, org []byte, w wallet.Interface, me []byte) (bool, string, error) {
-	hall, gidHex := r.Hall, r.Group
+func (g *global) enrolled(ctx context.Context, r joinRequest, w wallet.Interface, me []byte) (bool, string, error) {
+	hall, gidHex, originHex := r.Hall, r.Group, r.Origin
 	if r.Vault != "" {
 		g.cfg.Crypt, g.cfg.Org, g.cfg.Vault = r.Crypt, r.Org, r.Vault
 		t, err := g.readTarget(ctx, true)
@@ -467,17 +465,22 @@ func (g *global) enrolled(ctx context.Context, r joinRequest, org []byte, w wall
 		if head == nil {
 			return false, "the vault's first token breaks the fold", nil
 		}
-		hall, gidHex = head.Token.Vault.Hall, reader.GroupHex(head.Token.Vault.Group)
+		v := head.Token.Vault
+		hall, gidHex, originHex = v.Hall, vread.GroupHex(v.Group), vread.OriginHex(v.Origin)
 	}
-	gid, err := reader.ParseGroup(gidHex)
+	gid, err := vread.ParseGroup(gidHex)
 	if err != nil {
 		return false, "", err
 	}
-	rd, err := g.groups()
+	origin, err := vread.ParseOrigin(originHex)
 	if err != nil {
 		return false, "", err
 	}
-	gr, err := vread.ReadGroup(ctx, rd, hall, org, gid)
+	gs, err := g.groups()
+	if err != nil {
+		return false, "", err
+	}
+	gr, err := vread.ReadGroup(ctx, gs, hall, origin, gid)
 	if err != nil {
 		var f *vread.Failure
 		if errors.As(err, &f) {
@@ -493,7 +496,7 @@ func (g *global) enrolled(ctx context.Context, r joinRequest, org []byte, w wall
 	if !member {
 		return false, fmt.Sprintf("this key is not a member of group %s (epoch %d) yet", gidHex, cur), nil
 	}
-	if _, _, err := vread.OpenEpoch(ctx, rd, w, me, gr, cur); err != nil {
+	if _, err := vread.OpenEpoch(ctx, w, me, gr, cur); err != nil {
 		return false, fmt.Sprintf("a member of group %s, and epoch %d's key does not open yet: %s", gidHex, cur, firstLine(err.Error())), nil
 	}
 	return true, fmt.Sprintf("enrolled    a member of group %s in hall %s, epoch %d's key opens with this key", gidHex, hall, cur), nil

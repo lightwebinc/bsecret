@@ -446,6 +446,19 @@ func (s *server) walkVault(ctx context.Context, v *serveVault) (*vaultSnap, stri
 			continue
 		}
 		rec := rd.Car.Carrier.Secret
+		// A member serves a value only when the governor allows its
+		// release; a deny leaves it unread.
+		if keys.Owner == nil {
+			v, rerr := g.release(ctx, o, rd.Payload.Name)
+			if rerr != nil {
+				if snap.Unread == nil {
+					snap.Unread = map[string]string{}
+				}
+				snap.Unread[idHex] = firstLine(rerr.Error())
+				continue
+			}
+			g.keepReceipt(s.st, snap.ID, rd.Payload.Name, rec.Version, v)
+		}
 		sv := &servedValue{Name: rd.Payload.Name, Vault: snap.ID, Version: rec.Version, Epoch: rec.Epoch, Label: rec.Label,
 			Type: rd.Payload.Type, ReadAt: snap.WalkedAt, value: rd.Payload.Value, created: now}
 		if rd.Payload.NotAfter != 0 {

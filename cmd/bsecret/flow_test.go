@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
@@ -19,8 +20,10 @@ import (
 	"github.com/lightwebinc/bcommon/homelock"
 	"github.com/lightwebinc/bcommon/nodeapi"
 
+	"github.com/lightwebinc/borg/borgrec"
 	"github.com/lightwebinc/bsecret/internal/engine"
 	"github.com/lightwebinc/bsecret/internal/secrec"
+
 	"github.com/lightwebinc/bsecret/internal/state"
 	"github.com/lightwebinc/bsecret/internal/testhost"
 	"github.com/lightwebinc/bsecret/internal/vread"
@@ -75,9 +78,10 @@ func TestRevokeForcesRotation(t *testing.T) {
 			t.Fatalf("%s: the same-value re-keying changed the value: %q", m, r.stdout)
 		}
 	}
-	// The removed member holds no key of the epoch the new versions name.
+	// The removed member is released nothing (and holds no key of the
+	// epoch the new versions name).
 	r = h.run("bob", "", "get", "db/password")
-	h.want(r, exitRefused, "undecryptable")
+	h.want(r, exitRefused, "DENIES the release")
 	if r.stdout != "" {
 		t.Fatalf("bob read %q", r.stdout)
 	}
@@ -122,9 +126,10 @@ func TestMembersReadAndHostsAgree(t *testing.T) {
 	h.must("alice", "-vault", "ops", "get", "api/token")
 	h.must("alice", "-vault", id, "get", "api/token")
 	h.want(h.run("alice", "", "-vault", "nope", "get", "api/token"), exitUsage, "no vault named")
-	// A key that is in no epoch of the group.
+	// A key that is in no epoch of the group: the governor releases it
+	// nothing.
 	h.identity("mallory", false)
-	h.want(h.run("mallory", "", "get", "db/password"), exitRefused, "undecryptable")
+	h.want(h.run("mallory", "", "get", "db/password"), exitRefused, "DENIES the release")
 	r = h.must("mallory", "list")
 	if strings.Contains(r.stdout, "db/password") || strings.Count(r.stdout, "undecryptable") != 2 {
 		t.Fatalf("a stranger's list:\n%s", r.stdout)
@@ -138,24 +143,37 @@ func TestMembersReadAndHostsAgree(t *testing.T) {
 	h.want(h.run("alice", "", "get", "db/password", "-strict"), exitIncomplete, "nothing says the token read is the vault's latest")
 }
 
-// A member added to the group reads what is keyed under the epoch it
-// joined: a grant is a group add, and nothing changes in the vault.
+// A member added to the group is released nothing before: the governor
+// denies a key outside the group. Under borg version 2 an add begins an
+// epoch whose key is wrapped to the new member, so it reads once the vault
+// re-keys under that epoch (rotate), and the governor's receipt of the
+// release is kept in its home.
 func TestAGrantIsAGroupAdd(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	h.vault()
 	h.put("db/password", "hunter2")
 	h.identity("dave", false)
-	h.want(h.run("dave", "", "get", "db/password"), exitRefused, "undecryptable")
+	h.want(h.run("dave", "", "get", "db/password"), exitRefused, "DENIES the release")
 	if err := h.borg.Add(h.group, h.keys["dave"]); err != nil {
 		t.Fatal(err)
 	}
-	if r := h.must("dave", "get", "db/password"); r.stdout != "hunter2" {
+	h.must("org", "rotate", "-same-all")
+	r := h.must("dave", "get", "db/password")
+	if r.stdout != "hunter2" || !strings.Contains(r.stderr, "release bsecret/release/db/password allowed by the governor") {
 		t.Fatalf("dave: %q\n%s", r.stdout, r.stderr)
 	}
-	// Nothing changed in the vault: it is still settled.
-	if r := h.must("org", "rotate"); !strings.Contains(r.stdout, "nothing to rotate") {
-		t.Fatalf("rotate after an add:\n%s", r.stdout)
+	st, err := state.Load(filepath.Join(h.dir, "dave"), hex.EncodeToString(h.keys["dave"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Receipts) != 1 || st.Receipts[0].Secret != "db/password" {
+		t.Fatalf("dave's receipts: %+v", st.Receipts)
+	}
+	rec, _ := hex.DecodeString(st.Receipts[0].Record)
+	sig, _ := hex.DecodeString(st.Receipts[0].Signature)
+	if rc, err := borgrec.VerifyReceipt(rec, sig); err != nil || !rc.Allow || !bytes.Equal(rc.Subject, h.keys["dave"]) {
+		t.Fatalf("the receipt does not verify: %+v %v", rc, err)
 	}
 }
 
@@ -606,7 +624,7 @@ func TestSyncOnASecondHome(t *testing.T) {
 	id := h.vault()
 	h.put("db/password", "one")
 	h.put("api/token", "tok")
-	org2 := h.identity("org2", true, "-borg", h.borg.Home)
+	org2 := h.identity("org2", true, "-borg", filepath.Join(h.dir, "org"))
 	if org2 != h.env["BSECRET_ORG"] {
 		t.Fatal("the second home is another identity")
 	}
@@ -642,7 +660,7 @@ func TestSyncOnASecondHome(t *testing.T) {
 	if !strings.Contains(r.stdout, "rekeyed api/token") || !strings.Contains(r.stdout, "rekeyed db/password") || !strings.Contains(r.stdout, "swept   ") {
 		t.Fatalf("rotate from the second home:\n%s\n%s", r.stdout, r.stderr)
 	}
-	h.want(h.run("bob", "", "get", "db/password"), exitRefused, "undecryptable")
+	h.want(h.run("bob", "", "get", "db/password"), exitRefused, "DENIES the release")
 	if r := h.must("carol", "-vault", id, "get", "db/password"); r.stdout != "three" {
 		t.Fatalf("carol: %q", r.stdout)
 	}
@@ -793,9 +811,9 @@ func TestRotateTakesSeveralTokens(t *testing.T) {
 	if r := h.must("alice", "get", "svc/key-07"); r.stdout != "value 7" {
 		t.Fatalf("alice: %q", r.stdout)
 	}
-	h.want(h.run("bob", "", "get", "svc/key-07"), exitRefused, "undecryptable")
+	h.want(h.run("bob", "", "get", "svc/key-07"), exitRefused, "DENIES the release")
 	r = h.must("alice", "audit")
-	if !strings.Contains(r.stdout, "audit   OK: 7 token(s)") || strings.Count(r.stdout, "\nsecret  ") != 19 || !strings.Contains(r.stdout, "window  epoch 1: 3 block(s)") {
+	if !strings.Contains(r.stdout, "audit   OK: 7 token(s)") || strings.Count(r.stdout, "\nsecret  ") != 19 || !strings.Contains(r.stdout, "window  epoch 1: ") {
 		t.Fatalf("audit:\n%s", r.stdout)
 	}
 	// More secrets than one page of the secrets class holds.
@@ -830,7 +848,7 @@ func TestTheTerminal(t *testing.T) {
 	h := newHarness(t)
 	h.organization()
 	h.identity("alice", false)
-	gid, err := h.borg.CreateGroup("engineering", h.keys["alice"])
+	gid, err := h.borg.CreateGroup("engineering", h.keys["org"], h.keys["alice"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -906,7 +924,7 @@ func TestALostTransition(t *testing.T) {
 	h.put("db/password", "one")
 	// A second home of the organization, with coin and funding trees of
 	// its own, caught up by sync: two instances never share a tree.
-	h.identity("org2", true, "-borg", h.borg.Home)
+	h.identity("org2", true, "-borg", filepath.Join(h.dir, "org"))
 	h.must("org2", "sync")
 	// Between the first home's evidence and its send, the second home's
 	// transition takes the vault's tip.

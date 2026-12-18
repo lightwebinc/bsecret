@@ -859,8 +859,11 @@ instance's change is at the hosts. An instance **catches up** by reading as
 any reader does (section 14): each vault's chain from `seq` 0 against its own
 headers, folded; every current secret's record; and each content key from its
 self wrap, which needs only the organization's identity key. To write, it
-needs the key of the group's latest epoch, which it has from borg's own
-catch-up (the wrap to the organization's signer key). It does so after losing
+needs the key of the group's latest epoch, which it opens from borg's wrap
+to its own key: under borg version 2 there is no organization signer key,
+and every device that writes is a member of the group in its own right
+(each opens with its own wallet). A new machine is added to the group,
+which begins an epoch whose key is wrapped to it. It does so after losing
 a concurrent change, whenever its spend source shows a vault's latest token
 spent, and once when it starts on a new machine.
 
@@ -872,7 +875,27 @@ sweep retracts both.
 
 A member's client keeps nothing it cannot fetch again: the epoch keys come
 from borg's wraps, and the records from the hosts. It SHOULD keep, per vault,
-the highest `seq` it has verified (section 14).
+the highest `seq` it has verified (section 14), and what borg's reader has
+seen of the governor (its walk, and each group's highest gseq and epoch).
+
+### 8.6 Release
+
+A member's read of a value is a release, and the vault's governor
+(`[hall, origin]`, key 20) decides it. Before it opens any key, the member's
+tooling asks borg's strict enforce for the permission
+`bsecret/release/<name>` in the governor, as the member's own key:
+
+- strict: a governor whose chain is halted, or whose tip's token output has
+  an unmined spend, denies;
+- an allow comes with a receipt signed by the member's own wallet (borg
+  spec 17.1), which the member keeps with the release; anyone checks it
+  with borg's receipt verification;
+- a deny, or a governor that cannot be read, is no release: nothing is
+  opened, and the command exits 1 (deny) or 3 (not read).
+
+The owner reads through its self wrap and asks nothing: it is the vault's
+own key. A server that releases values to local readers (`serve`) asks for
+each value it serves, and serves none the governor denies.
 
 ## 9. The audit trail
 
@@ -1980,7 +2003,7 @@ the code that reads them is borg's own: its public Go packages `borgrec`
 and the wrap that releases an epoch's key to a member) and `reader`, at the
 tag `go.mod` pins. Nothing of them is copied or restated here. This
 contract's vectors are bound to borg's group by borg's golden vectors, kept
-unchanged under `internal/borgread/testdata`. bsecret pins bcommon v0.53.0 and borg v0.12.2.
+unchanged under `internal/borgread/testdata`. bsecret pins bcommon v0.53.0 and borg v0.13.1-0.20261218023852-d186d9c99c18.
 
 ## 17. Size and rate bounds
 

@@ -7,82 +7,145 @@ import (
 	"fmt"
 	"slices"
 	"sort"
-	"strings"
+	"sync"
 	"time"
 
-	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/wallet"
+	"github.com/lightwebinc/bcommon/headers"
 	"github.com/lightwebinc/bcommon/nodeapi"
 
 	"github.com/lightwebinc/borg/borgrec"
+	"github.com/lightwebinc/borg/enforce"
+	"github.com/lightwebinc/borg/hostclient"
+	"github.com/lightwebinc/borg/nodespend"
 	"github.com/lightwebinc/borg/reader"
 
 	"github.com/lightwebinc/bsecret/internal/secrec"
 )
 
-// Group is the vault's group as borg's reader established it: its canonical
-// chain, verified against the reader's own headers, and the epochs that
-// chain began. Everything here is borg's own code reading borg's own
-// records (docs/spec.md section 16.1).
+// Groups reads the vault's governor, the borg organization [hall, origin]
+// whose group keys the vault (docs/spec.md section 3, key 20), through
+// borg's version 2 reader: the hall's hosts over hostclient (two or more),
+// a spend source and the home's own headers. One Reader is kept per hall,
+// so what it remembers refuses an older answer for the life of the run;
+// Memory keeps it across runs.
+type Groups struct {
+	// Bases are the hall's hosts (config key hall_hosts, or hosts).
+	Bases []string
+	// Options are hostclient's: the HTTP client and the fewest hosts.
+	Options hostclient.Options
+	// Spends and Headers are the reader's spend source and header chain.
+	Spends  reader.Spends
+	Headers reader.Headers
+	// Memory keeps what the reader has seen; nil is in memory only.
+	Memory reader.Memory
+	// Now is the clock for grant expiry; nil is time.Now.
+	Now func() time.Time
+
+	mu      sync.Mutex
+	readers map[string]*reader.Reader
+}
+
+// Remember makes m the memory of every reader made from now on, and
+// drops the readers made before: a reader keeps the memory it was made
+// with.
+func (gs *Groups) Remember(m reader.Memory) {
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	gs.Memory, gs.readers = m, nil
+}
+
+// Reader is the reader of one hall.
+func (gs *Groups) Reader(hall string) (*reader.Reader, error) {
+	if gs == nil || len(gs.Bases) == 0 {
+		return nil, errors.New("no overlay host configured for the group's hall (config key hall_hosts, or hosts)")
+	}
+	gs.mu.Lock()
+	defer gs.mu.Unlock()
+	if r, ok := gs.readers[hall]; ok {
+		return r, nil
+	}
+	hosts, err := hostclient.Hosts(hall, gs.Bases, gs.Options)
+	if err != nil {
+		return nil, fmt.Errorf("the hosts of hall %s (config key hall_hosts): %w", hall, err)
+	}
+	r := &reader.Reader{Hosts: hosts, Spends: gs.Spends, Headers: gs.Headers, Memory: gs.Memory, Now: gs.Now}
+	if gs.readers == nil {
+		gs.readers = map[string]*reader.Reader{}
+	}
+	gs.readers[hall] = r
+	return r, nil
+}
+
+// Group is the vault's group as borg's reader established it: the governor
+// organization read through its canonical path against the reader's own
+// headers, the group's line of records, and the epochs that line began.
+// Everything here is borg's own code reading borg's own records
+// (docs/spec.md section 16.1).
 type Group struct {
-	*reader.GroupView
-	// Epochs are the epochs the canonical chain began, ascending: each with
-	// its id (the hash of the group record that began it), the height of
-	// the block that mined that token, and whether the token removed
-	// anyone.
+	// Org is the governor as read; ID the group.
+	Org *reader.Org
+	ID  [secrec.GroupIDLen]byte
+	// State is the group's line; Members its members after the tip,
+	// ascending; Name the name its latest record gives.
+	State   *borgrec.GroupState
+	Members [][]byte
+	Name    string
+	// Epochs are the epochs the line began, ascending: each with its id,
+	// the height of the governor's token that first committed the record
+	// that began it (0 when that token is before a root step the read does
+	// not walk), and whether that record removed anyone.
 	Epochs []secrec.EpochEvent
 }
 
-// Forgetter is a reader's Floor that can forget one chain: what ReadGroup
-// asks of the floor when the token it remembers was displaced by a
-// reorganization.
-type Forgetter interface {
-	Forget(hall, org, chain string)
-}
+// Faults name the hall's hosts whose answers did not verify. The read
+// rests on what did.
+func (g *Group) Faults() []error { return g.Org.Faults }
 
-// ReadGroup establishes the chain of group of org in hall through borg's
-// reader. org is the vault's owner: borg's reader verifies every token as
-// that organization's, so a group it returns is the vault's organization's
-// (spec section 7.2).
-//
-// When the reader has a Floor (borg's reader.Client.Floor), the group is
-// held to the latest token this caller verified of it before (spec section
-// 14, no going back): hosts that answer the group's chain only below it
-// are answering an older state, one in which a member since removed is
-// still a member and the epoch that removal began does not exist. That is
-// refused (rollback). Only the chain source's word that the remembered
-// token is no longer mined, a reorganization, makes the floor forget it;
-// a source that fails proves nothing, and nothing is forgotten on its
-// account.
-func ReadGroup(ctx context.Context, rd *reader.Client, hall string, org []byte, group [secrec.GroupIDLen]byte) (*Group, error) {
-	if rd == nil || len(rd.Hosts) == 0 {
-		return nil, errors.New("no overlay host configured for the group's hall (config key hall_hosts, or hosts)")
+// ReadGroup establishes group of the governor [hall, origin] through borg's
+// reader. The reader holds the governor to the walk it last accepted (spec
+// section 14, no going back): hosts that answer an older path, or a group
+// below the gseq or epoch seen, answer an older state in which a member
+// since removed is still one, and are refused (rollback). A reorganization
+// is the reader's to settle: it follows the chain its headers hold.
+func ReadGroup(ctx context.Context, gs *Groups, hall string, origin [secrec.OriginLen]byte, group [secrec.GroupIDLen]byte) (*Group, error) {
+	if origin == ([secrec.OriginLen]byte{}) {
+		return nil, errors.New("the vault names no governor origin")
 	}
-	gid := reader.GroupHex(group)
-	gv, err := rd.Group(ctx, hall, org, gid)
-	var back *reader.RollbackError
-	if errors.As(err, &back) {
-		if f, ok := rd.Floor.(Forgetter); ok && rd.Source != nil {
-			if _, perr := rd.Source.MerkleProof(ctx, back.Txid); errors.Is(perr, nodeapi.ErrNotMined) {
-				f.Forget(hall, hex.EncodeToString(org), gid)
-				gv, err = rd.Group(ctx, hall, org, gid)
-			}
-		}
-	}
-	if errors.As(err, &back) {
-		return nil, &Failure{Label: LabelRollback, Err: fmt.Errorf("the hosts of hall %s answer group %s to seq %d, and this home verified seq %d (%s): an older state of the group, in which a member since removed may still be one; ask other hosts", hall, gid, back.Answered, back.Seq, back.Txid)}
-	}
+	rd, err := gs.Reader(hall)
 	if err != nil {
 		return nil, err
 	}
-	g := &Group{GroupView: gv}
-	for e, t := range gv.Begins {
-		g.Epochs = append(g.Epochs, secrec.EpochEvent{Epoch: uint64(e), EpochID: borgrec.EpochID(t.Token.Record),
-			Height: t.Height, Removed: len(t.Token.Group.Remove) > 0})
+	o, err := rd.Read(ctx, hall, origin)
+	if errors.Is(err, reader.ErrRollback) {
+		return nil, &Failure{Label: LabelRollback, Err: fmt.Errorf("the hosts of hall %s answer the governor %s on a path that drops a root step this home verified: an older state, in which a member since removed may still be one; ask other hosts: %v", hall, OriginHex(origin), err)}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("the governor %s in hall %s: %w", OriginHex(origin), hall, err)
+	}
+	st, err := o.Group(ctx, group)
+	if errors.Is(err, reader.ErrBehind) {
+		return nil, &Failure{Label: LabelRollback, Err: fmt.Errorf("the hosts of hall %s answer group %s below what this home verified: an older state of the group, in which a member since removed may still be one; ask other hosts: %v", hall, GroupHex(group), err)}
+	}
+	if err != nil {
+		return nil, fmt.Errorf("group %s of the governor %s: %w", GroupHex(group), OriginHex(origin), err)
+	}
+	g := &Group{Org: o, ID: group, State: st, Members: st.Members}
+	if len(st.Line) > 0 {
+		g.Name = st.Line[len(st.Line)-1].Record.Name
+	}
+	for _, r := range st.Line {
+		rec := r.Record
+		if !rec.BeginsEpoch() {
+			continue
+		}
+		h, _ := o.Began(group, rec.Epoch)
+		g.Epochs = append(g.Epochs, secrec.EpochEvent{Epoch: rec.Epoch, EpochID: rec.EpochID(), Height: h, Removed: len(rec.Remove) > 0})
 	}
 	sort.Slice(g.Epochs, func(i, j int) bool { return g.Epochs[i].Epoch < g.Epochs[j].Epoch })
 	if len(g.Epochs) == 0 {
-		return nil, errors.New("the group's chain begins no epoch")
+		return nil, errors.New("the group's line begins no epoch")
 	}
 	return g, nil
 }
@@ -98,6 +161,26 @@ func (g *Group) EpochAt(e uint64) (secrec.EpochEvent, bool) {
 		}
 	}
 	return secrec.EpochEvent{}, false
+}
+
+// EpochsOf are the epochs key was a member in, by the group's own line,
+// ascending.
+func (g *Group) EpochsOf(key []byte) []uint64 {
+	members := map[string]bool{}
+	var out []uint64
+	for _, r := range g.State.Line {
+		rec := r.Record
+		for _, k := range rec.Remove {
+			delete(members, string(k))
+		}
+		for _, k := range rec.Add {
+			members[string(k)] = true
+		}
+		if members[string(key)] && !slices.Contains(out, rec.Epoch) {
+			out = append(out, rec.Epoch)
+		}
+	}
+	return out
 }
 
 // Standing is a vault's state against its group (spec section 7.3).
@@ -122,7 +205,7 @@ func (s Standing) Settled() bool { return !s.Ahead && !s.Behind && s.Stale == 0 
 func (s Standing) String() string {
 	switch {
 	case s.Ahead:
-		return fmt.Sprintf("AHEAD: it names epoch %d, which the group's chain did not begin under that id", s.Epoch)
+		return fmt.Sprintf("AHEAD: it names epoch %d, which the group's line did not begin under that id", s.Epoch)
 	case s.Behind && s.Stale > 0:
 		return fmt.Sprintf("BEHIND and IN DEBT: it acknowledges epoch %d, the group is at epoch %d, and %d secret(s) are still under an earlier epoch", s.Epoch, s.Group, s.Stale)
 	case s.Behind:
@@ -145,58 +228,34 @@ func (g *Group) Stand(v *secrec.Vault) Standing {
 }
 
 // OpenEpoch opens the key of one epoch of the group for the key me, whose
-// wallet is w, by borg's member checks (borg's reader.Open: the token that
-// began the epoch from the canonical chain, a wrap that verifies and holds
-// an entry for me, the wallet's decryption, the commitment), and returns
-// the epoch's BRC-369 symmetric key, the input of the epoch wrap key
-// (docs/spec.md section 6.3). A key that was not a member of the epoch
-// holds no wrap of it and opens nothing.
-//
-// Every hall host is asked, and every wrap each answers for me is checked
-// after one has opened the key: refused are the wraps a hall host answered
-// that did not verify, each naming its host, also when another host's wrap
-// opened the key. What a host refused here is not used; a caller names
-// each host and treats the read as incomplete.
-func OpenEpoch(ctx context.Context, rd *reader.Client, w wallet.Interface, me []byte, g *Group, epoch uint64) (key [32]byte, refused []reader.Refusal, err error) {
+// wallet is w, by borg's member checks (reader.Org.Open: a current wrap of
+// the epoch to me, decrypted through the wallet, the key checked against
+// the epoch's commitment), and returns the epoch's symmetric key, the
+// input of the epoch wrap key (docs/spec.md section 6.3). The current
+// epoch is open to its members; an earlier one only through a wrap of that
+// epoch a current record names. A key that was not a member holds no wrap
+// and opens nothing.
+func OpenEpoch(ctx context.Context, w wallet.Interface, me []byte, g *Group, epoch uint64) ([32]byte, error) {
 	if epoch > secrec.MaxEpoch {
-		return [32]byte{}, nil, fmt.Errorf("epoch %d is out of range", epoch)
+		return [32]byte{}, fmt.Errorf("epoch %d is out of range", epoch)
 	}
-	op := rd.Open(ctx, w, me, g.GroupView, uint32(epoch)) //nolint:gosec // bounded above
-	if op.Label != "" {
-		// The group's own chain says whether me was a member of the epoch.
-		// A member's wrap exists, so when no host answers one that verifies
-		// and holds its entry (entry), or the only ones answered are of
-		// another epoch (token), the hosts are what failed: nothing was
-		// opened and found wrong, and it proves nothing about the record.
-		if (op.Label == "entry" || op.Label == "token") && slices.Contains(g.EpochsOf(me), uint32(epoch)) { //nolint:gosec // bounded above
-			return [32]byte{}, op.Refused, &NoWrapError{Epoch: epoch, Label: op.Label, Err: op.Err, Refused: op.Refused}
-		}
-		return [32]byte{}, op.Refused, fmt.Errorf("epoch %d (%s): %w", epoch, op.Label, op.Err)
+	op, err := g.Org.Open(ctx, w, me, g.ID, epoch)
+	if errors.Is(err, reader.ErrNoWrap) && slices.Contains(g.EpochsOf(me), epoch) {
+		// The group's own line says me was a member of the epoch. Its wrap
+		// exists, so the hosts are what failed: nothing was opened and
+		// found wrong, and it proves nothing about the record.
+		return [32]byte{}, &NoWrapError{Epoch: epoch, Err: err, Faults: g.Faults()}
 	}
-	return borgrec.SymmetricKey(op.Key), op.Refused, nil
+	if err != nil {
+		return [32]byte{}, fmt.Errorf("epoch %d: %w", epoch, err)
+	}
+	return borgrec.SymmetricKey(op.Key), nil
 }
 
-// Overfull reports a refusal that names no carrier: a hall host's answer
-// over borg's bound for one question (reader.ErrOverfull, reason overfull)
-// or a paged walk cut at the reader's bound (reader.ErrTruncated, reason
-// truncated). What was read below the bound is used as any answer is; what
-// the host answered past it is not read, so the read is incomplete.
-func Overfull(r reader.Refusal) bool {
-	return errors.Is(r.Err, reader.ErrOverfull) || errors.Is(r.Err, reader.ErrTruncated)
-}
-
-// OverfullWords words an Overfull refusal.
-func OverfullWords(r reader.Refusal) string {
-	return fmt.Sprintf("hall host %s: %s: its answer is over borg's bound, and what it answered past the bound is not read: %v", r.Host, strings.ToUpper(r.Reason), r.Err)
-}
-
-// HallRefused words a wrap a hall host answered that did not verify, or an
-// answer over borg's bound (Overfull).
-func HallRefused(r reader.Refusal) string {
-	if Overfull(r) {
-		return OverfullWords(r)
-	}
-	return fmt.Sprintf("hall host %s: REFUSED wrap carrier %s (%s): what this host answered does not verify, so it is not used: %v", r.Host, Short(r.Txid), r.Reason, r.Err)
+// HallFault words an answer of a hall host that did not verify: it is not
+// used, and the read rests on what did.
+func HallFault(err error) string {
+	return fmt.Sprintf("hall host: REFUSED: what this host answered does not verify, so it is not used: %v", err)
 }
 
 // ErrNoWrap is the key of an epoch that a member of that epoch could not
@@ -204,129 +263,138 @@ func HallRefused(r reader.Refusal) string {
 // names nobody and proves nothing.
 var ErrNoWrap = errors.New("vread: no host of the hall answers the wrap")
 
-// NoWrapError is ErrNoWrap for one epoch: Label and Err are borg's reader's
-// last word, and Refused what the hall's hosts answered for the epoch's
-// wraps that did not verify, each naming its host.
+// NoWrapError is ErrNoWrap for one epoch: Err is borg's reader's word, and
+// Faults the hall hosts' answers that did not verify.
 type NoWrapError struct {
-	Epoch   uint64
-	Label   string
-	Err     error
-	Refused []reader.Refusal
+	Epoch  uint64
+	Err    error
+	Faults []error
 }
 
 func (e *NoWrapError) Error() string {
-	msg := fmt.Sprintf("this key was a member of epoch %d by the group's own chain, and no host of the hall answers a wrap of that epoch's key to it that verifies (%s: %v): that proves nothing about the record; ask other hosts of the hall (config key hall_hosts)", e.Epoch, e.Label, e.Err)
-	for _, r := range e.Refused {
-		if Overfull(r) {
-			msg += fmt.Sprintf("; hall host %s answered over borg's bound (%s): %v", r.Host, r.Reason, r.Err)
-			continue
-		}
-		msg += fmt.Sprintf("; hall host %s answered wrap carrier %s, which does not verify (%s)", r.Host, Short(r.Txid), r.Reason)
+	msg := fmt.Sprintf("this key was a member of epoch %d by the group's own line, and no host of the hall answers a current wrap of that epoch's key to it (%v): that proves nothing about the record; ask other hosts of the hall (config key hall_hosts)", e.Epoch, e.Err)
+	for _, f := range e.Faults {
+		msg += fmt.Sprintf("; a hall host answered what does not verify: %v", f)
 	}
 	return msg
 }
 
 func (e *NoWrapError) Unwrap() error { return ErrNoWrap }
 
-// SignerWallet is the wallet of the organization's signer key: the key
-// derived from the organization's identity key that borg keeps a member of
-// each group once `borg org signer` has run, so that every instance of the
-// organization's tooling opens the epoch keys another instance sampled
-// (borg's spec section 7.4; docs/spec.md section 8.5). It returns the
-// wallet and the signer's public key.
-func SignerWallet(orgKey *ec.PrivateKey) (wallet.Interface, []byte, error) {
-	k, err := borgrec.SignerPrivate(orgKey)
-	if err != nil {
-		return nil, nil, err
+// WrapsMissing are the members of the group's current epoch that no
+// current wrap names: a version keyed under a new epoch is published only
+// after borg's wraps of the epoch's key are (spec section 8.3), or the
+// members who remain could not open it.
+func WrapsMissing(ctx context.Context, g *Group, epoch uint64) ([][]byte, error) {
+	if cur := g.Current().Epoch; epoch != cur {
+		return nil, fmt.Errorf("epoch %d is not the group's current epoch %d", epoch, cur)
 	}
-	w, err := wallet.NewCompletedProtoWallet(k)
-	if err != nil {
-		return nil, nil, err
-	}
-	return w, k.PubKey().Compressed(), nil
+	return g.Org.Missing(ctx, g.ID)
 }
 
-// ReleaserWallet is the organization's own wallet acting for its signer key:
-// the wallet that holds the organization's identity key, wherever that is (a
-// hardware module, a remote signer), opening the wrap borg made to the signer
-// key from the releaser's side. A wrap is a BRC-2 ciphertext between the
-// organization and the member under BRC-42 child keys, so the organization,
-// which released it, derives the same key the member does: decrypting with
-// the member as counterparty opens it. The returned wallet answers borg's
-// member checks (reader.Open) as the signer key would, with no private key
-// leaving the organization's wallet. orgKey is the organization's identity
-// key; it returns the wallet and the signer's public key.
-func ReleaserWallet(org wallet.Interface, orgKey []byte) (wallet.Interface, []byte, error) {
-	signer, err := borgrec.SignerKey(orgKey)
-	if err != nil {
-		return nil, nil, err
-	}
-	op, err := ec.PublicKeyFromBytes(orgKey)
-	if err != nil {
-		return nil, nil, err
-	}
-	sp, err := ec.PublicKeyFromBytes(signer)
-	if err != nil {
-		return nil, nil, err
-	}
-	return &releaser{Interface: org, org: op, signer: sp}, signer, nil
-}
-
-// releaser is ReleaserWallet's wallet: a decryption whose counterparty is
-// the organization is asked of the organization's wallet with the signer key
-// as counterparty. Everything else is the organization's wallet's.
-type releaser struct {
-	wallet.Interface
-	org, signer *ec.PublicKey
-}
-
-func (r *releaser) Decrypt(ctx context.Context, args wallet.DecryptArgs, originator string) (*wallet.DecryptResult, error) {
-	cp := args.Counterparty
-	if cp.Type != wallet.CounterpartyTypeOther || cp.Counterparty == nil || !cp.Counterparty.IsEqual(r.org) {
-		return nil, errors.New("vread: the releaser opens only the organization's wraps to its signer key")
-	}
-	args.Counterparty = wallet.Counterparty{Type: wallet.CounterpartyTypeOther, Counterparty: r.signer}
-	return r.Interface.Decrypt(ctx, args, originator)
-}
-
-// WrapsMissing are the members of the group's latest token that no host
-// answers a wrap of epoch for: a version keyed under a new epoch is
-// published only after borg's wraps of the epoch's key are (spec section
-// 8.3), or the members who remain could not open it. refused are the
-// wraps a hall host answered that did not verify, and its answers over
-// borg's bound (Overfull): a wrap past a cut is not read, so its members
-// are counted missing.
-func WrapsMissing(ctx context.Context, rd *reader.Client, g *Group, epoch uint64) (missing [][]byte, refused []reader.Refusal, err error) {
-	if epoch > secrec.MaxEpoch {
-		return nil, nil, fmt.Errorf("epoch %d is out of range", epoch)
-	}
-	cars, refused := rd.Wraps(ctx, g.GroupView, uint32(epoch)) //nolint:gosec // bounded above
-	have := map[string]bool{}
-	for _, car := range cars {
-		for _, r := range car.Carrier.Wrap.Recipients() {
-			have[string(r)] = true
-		}
-	}
-	for _, m := range g.Members {
-		if !have[string(m)] {
-			missing = append(missing, m)
-		}
-	}
-	return missing, refused, nil
-}
-
-// Spends is a source that indexes spends (borg's reader.Spends).
-type Spends = reader.Spends
-
-// GroupFresh is a writer's evidence that the group's latest token is the
-// latest (spec section 7.1 rule 2): borg's reader.Latest.
-func GroupFresh(ctx context.Context, spends Spends, raw func(ctx context.Context, txid string) ([]byte, error), g *Group, now time.Time) error {
-	f, err := reader.Latest(ctx, spends, raw, g.GroupView, now)
+// GroupFresh is a writer's evidence that the group is where the chain has
+// it (spec section 7.1 rule 2): the governor read again, its tip the one g
+// holds, its chain live and its tip's token output with no unmined spend.
+func GroupFresh(ctx context.Context, gs *Groups, g *Group) error {
+	rd, err := gs.Reader(g.Org.Hall)
 	if err != nil {
 		return err
 	}
-	if !f.OK() {
-		return errors.New("the group's latest token is not positively the latest")
+	o, err := rd.Read(ctx, g.Org.Hall, g.Org.Origin)
+	if err != nil {
+		return err
+	}
+	switch {
+	case o.Status != borgrec.StatusLive:
+		return fmt.Errorf("the governor's chain is %s", o.Status)
+	case o.Pending:
+		return errors.New("the governor's tip has an unmined spend: it is moving")
+	case o.Walk.Tip != g.Org.Walk.Tip:
+		return errors.New("the governor moved since the group was read")
 	}
 	return nil
+}
+
+// ReleasePermission is the permission a member's release of a secret's
+// value asks the governor for (docs/spec.md section 8.5).
+func ReleasePermission(name string) string { return "bsecret/release/" + name }
+
+// Release asks the governor, by borg's strict enforce, whether me may have
+// name's value released to it, and returns the verdict with its receipt
+// signed by w: kept with the release, anyone checks it with
+// borgrec.VerifyReceipt. Strict denies while the governor's chain is
+// halted or its tip is moving. A verdict that is not an allow is no
+// release.
+func Release(ctx context.Context, gs *Groups, hall string, origin [secrec.OriginLen]byte, w wallet.Interface, me []byte, name string) (*enforce.Verdict, error) {
+	rd, err := gs.Reader(hall)
+	if err != nil {
+		return nil, err
+	}
+	e := &enforce.Enforcer{Reader: rd, Hall: hall, Origin: origin, Strict: true, Wallet: w, Originator: "bsecret"}
+	return e.Allow(ctx, me, ReleasePermission(name))
+}
+
+// GroupHex is a group identifier in lowercase hex.
+func GroupHex(g [secrec.GroupIDLen]byte) string { return hex.EncodeToString(g[:]) }
+
+// ParseGroup reads a group identifier from 32 lowercase hex digits.
+func ParseGroup(s string) ([secrec.GroupIDLen]byte, error) {
+	var g [secrec.GroupIDLen]byte
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != len(g) || hex.EncodeToString(b) != s {
+		return g, fmt.Errorf("%q is not a group identifier (32 lowercase hex digits)", s)
+	}
+	copy(g[:], b)
+	return g, nil
+}
+
+// OriginHex is a governor origin in lowercase hex.
+func OriginHex(o [secrec.OriginLen]byte) string { return hex.EncodeToString(o[:]) }
+
+// ParseOrigin reads a governor origin from 72 lowercase hex digits.
+func ParseOrigin(s string) ([secrec.OriginLen]byte, error) {
+	var o [secrec.OriginLen]byte
+	b, err := hex.DecodeString(s)
+	if err != nil || len(b) != len(o) || hex.EncodeToString(b) != s {
+		return o, fmt.Errorf("%q is not a governor origin (72 lowercase hex digits)", s)
+	}
+	copy(o[:], b)
+	return o, nil
+}
+
+// HeaderChain is the reader's header chain over a header source.
+type HeaderChain struct{ *headers.Client }
+
+// HashAt is the hash of the block at height.
+func (h HeaderChain) HashAt(ctx context.Context, height uint32) (chainhash.Hash, error) {
+	hd, err := h.HeaderAt(ctx, height)
+	if err != nil {
+		return chainhash.Hash{}, err
+	}
+	return hd.Hash, nil
+}
+
+// Tip is the header source's best block.
+func (h HeaderChain) Tip(ctx context.Context) (chainhash.Hash, uint32, error) {
+	n, err := h.CurrentHeight(ctx)
+	if err != nil {
+		return chainhash.Hash{}, 0, err
+	}
+	hash, err := h.HashAt(ctx, n)
+	return hash, n, err
+}
+
+// NodeSpends is the reader's spend source over a chain view: spends from
+// its spend source, "unspent" as of tip, which is the same backend's best
+// block when that backend is an asset server (nodespend.AssetTip), the
+// header source's otherwise.
+func NodeSpends(c *nodeapi.Sources, tip nodespend.Tip) reader.Spends {
+	if a, ok := c.Spends.(*nodeapi.Asset); ok {
+		tip = nodespend.AssetTip(a)
+	}
+	s := &nodespend.Source{Spends: c, Tip: tip, Proofs: c}
+	if len(c.Tx) > 0 {
+		s.Tx = c
+	}
+	return s
 }

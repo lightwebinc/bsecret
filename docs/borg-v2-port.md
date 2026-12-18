@@ -38,7 +38,7 @@ must name the group's organization. That is a change to bsecret's frozen
 records (`docs/frozen.md` rows on `org` and `group`), allowed because bsecret
 is green field.
 
-## 3. Rulings needed before the code moves
+## 3. Rulings (all ruled as recommended)
 
 1. **The owner of a vault.** Version 2's plan (identity-root-design,
    section on governors) says a unit with no governor is governed by its own
@@ -66,3 +66,16 @@ is green field.
 3. The record change (governor), with new vectors.
 4. vread, engine and cmd on `reader.Reader`, `hostclient`, `nodespend`; the
    test host on the kit; the release path on `enforce`.
+
+## 5. State
+
+Steps 1 to 4 are done. Open:
+
+- The TypeScript host's private read still asks the version 1 `member-of`
+  query.
+- `enroll approve` still runs the version 1 borg command line; borg has no
+  version 2 command line yet. The end-to-end reference host test is still
+  version 1 for the same reason.
+- The borg dependency is a pseudo-version until borg tags its next release.
+- `serve` decrypts a value before its release check, because the value's
+  name is inside the payload.

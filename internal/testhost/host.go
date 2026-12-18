@@ -1,5 +1,5 @@
 // Package testhost is the local stand-ins this module's tests run against:
-// an overlay host that carries bsecret crypts and borg halls, a plane, a
+// an overlay host that carries bsecret crypts, a plane, a
 // terms route, and an organization's borg tooling reduced to what a vault
 // needs of it. Nothing here is for real use.
 package testhost
@@ -24,8 +24,6 @@ import (
 	bc "github.com/lightwebinc/bcommon/testchain"
 	"github.com/lightwebinc/bcommon/verify"
 
-	"github.com/lightwebinc/borg/borgrec"
-
 	"github.com/lightwebinc/bsecret/internal/secrec"
 )
 
@@ -40,14 +38,13 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
-// Host is a stand-in overlay host carrying bsecret crypts and borg halls.
+// Host is a stand-in overlay host carrying bsecret crypts.
 // For a crypt, /submit runs the engine's SPV and the bsecret topic manager
 // (secrec.Admit) over the topic's previous coins, and /lookup answers the
 // ls_bsecret classes from an index that keeps only rooted tokens as a
 // vault's chain, folds it, and keeps one outpoint row per funding outpoint
-// (docs/spec.md sections 10.2, 11.1 and 11.2). For a hall it admits by
-// borg's own rules (borgrec.Admit) and answers the ls_borg classes a vault's
-// reader asks. A refusal is recorded nowhere, so the same transaction
+// (docs/spec.md sections 10.2, 11.1 and 11.2). A vault's governor is
+// served by borg's own hosts (Borg). A refusal is recorded nowhere, so the same transaction
 // offered again is decided afresh. The priced classes are refused on
 // /lookup when Priced is set, as a host that sells them refuses them
 // there. Retention, restore and the bounded tables are the real module's
@@ -56,12 +53,10 @@ type Host struct {
 	mu      sync.Mutex
 	chain   *Chain
 	crypts  map[string]bool
-	halls   map[string]bool
 	applied map[string]bool
 	tokens  map[string]*tokRow
 	cars    map[string]*carRow
 	sweeps  map[string]*sweepRow
-	borg    *borgIndex
 	// gen counts admitted and forgotten objects; views caches each vault's
 	// view until it moves.
 	gen   int
@@ -84,9 +79,6 @@ type Host struct {
 	// Rewrite, when set, rewrites the answer to an ls_bsecret question: a
 	// host that withholds, adds or repeats outputs.
 	Rewrite func(q *secrec.Question, outs []Output) []Output
-	// RewriteBorg, when set, rewrites the answer to an ls_borg question: a
-	// hall's host that withholds a wrap, or serves other bytes for one.
-	RewriteBorg func(q *borgrec.Question, outs []Output) []Output
 	// Stale answers every token, carrier and sweep under a proof that names
 	// another block than the one the chain mined it in: a host whose stored
 	// proofs a reorganization left behind.
@@ -131,9 +123,9 @@ func (h *Host) isPrivate(crypt string) bool {
 
 // NewHost is a host whose engine checks proofs against chain.
 func NewHost(chain *Chain) *Host {
-	return &Host{chain: chain, crypts: map[string]bool{}, halls: map[string]bool{}, applied: map[string]bool{},
+	return &Host{chain: chain, crypts: map[string]bool{}, applied: map[string]bool{},
 		tokens: map[string]*tokRow{}, cars: map[string]*carRow{}, sweeps: map[string]*sweepRow{},
-		coins: map[transaction.Outpoint]string{}, Refused: map[string]int{}, Asked: map[string]int{}, borg: newBorgIndex()}
+		coins: map[transaction.Outpoint]string{}, Refused: map[string]int{}, Asked: map[string]int{}}
 }
 
 // Carry adds a crypt.
@@ -141,13 +133,6 @@ func (h *Host) Carry(crypt string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.crypts[crypt] = true
-}
-
-// CarryHall adds a borg hall.
-func (h *Host) CarryHall(hall string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.halls[hall] = true
 }
 
 // SetDown takes the host down or brings it back.
@@ -190,20 +175,6 @@ func (h *Host) Forget(txid string) {
 		}
 	}
 	h.gen++
-}
-
-// ForgetHall drops a borg object, as a hall's host that lost it, or
-// withholds it, would.
-func (h *Host) ForgetHall(txid string) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	delete(h.borg.tokens, txid)
-	delete(h.borg.wraps, txid)
-	for k := range h.applied {
-		if strings.HasSuffix(k, "/"+txid) {
-			delete(h.applied, k)
-		}
-	}
 }
 
 // Questions is how many ls_bsecret questions of a class the host answered.
@@ -285,8 +256,7 @@ func (h *Host) submit(w http.ResponseWriter, r *http.Request) {
 	defer h.mu.Unlock()
 	h.Submits++
 	crypt, isCrypt := strings.CutPrefix(topic, secrec.TopicPrefix)
-	hall, isHall := strings.CutPrefix(topic, borgrec.TopicPrefix)
-	if (!isCrypt || !h.crypts[crypt]) && (!isHall || !h.halls[hall]) {
+	if !isCrypt || !h.crypts[crypt] {
 		writeError(w, http.StatusBadRequest, "topic not carried")
 		return
 	}
@@ -326,16 +296,7 @@ func (h *Host) submit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var outs, retain []int
-	if isHall {
-		a, err := borgrec.Admit(context.Background(), body, prev, borgrec.Host{Hall: hall, Headers: h.chain})
-		if err != nil {
-			h.Refused[borgrec.Reason(err)]++
-			steak(nil, nil)
-			return
-		}
-		h.borg.admit(hall, id, body, tx, a)
-		outs, retain = a.Outputs, a.Retain
-	} else {
+	{
 		a, err := secrec.Admit(context.Background(), body, prev, secrec.Host{Crypt: crypt, Headers: h.chain})
 		if err != nil {
 			// Raised, as the topic manager raises: the engine records
@@ -414,29 +375,6 @@ func (h *Host) lookup(w http.ResponseWriter, r *http.Request) {
 		h.mu.Unlock()
 		if rewrite != nil {
 			outs = rewrite(qq, outs)
-		}
-	case borgrec.LookupService:
-		qq, err := borgrec.ParseQuery(q.Query)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		h.mu.Lock()
-		carried := h.halls[qq.Members["hall"]]
-		if carried {
-			outs, err = h.borg.answer(qq)
-		}
-		rewrite := h.RewriteBorg
-		h.mu.Unlock()
-		if rewrite != nil && err == nil {
-			outs = rewrite(qq, outs)
-		}
-		if !carried {
-			err = errors.New("this host does not carry the hall")
-		}
-		if err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
 		}
 	default:
 		writeError(w, http.StatusBadRequest, "no such lookup service")
@@ -886,12 +824,3 @@ type recorder struct {
 func (r *recorder) Header() http.Header         { return r.header }
 func (r *recorder) WriteHeader(c int)           { r.code = c }
 func (r *recorder) Write(b []byte) (int, error) { return r.body.Write(b) }
-
-func newSubmit(topic string, beef []byte) (*http.Request, error) {
-	req, err := http.NewRequest(http.MethodPost, "/submit", bytes.NewReader(beef))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("x-topics", topic)
-	return req, nil
-}

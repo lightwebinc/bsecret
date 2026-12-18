@@ -39,8 +39,6 @@ import (
 	"github.com/lightwebinc/bcommon/lookup"
 	"github.com/lightwebinc/bcommon/verify"
 
-	"github.com/lightwebinc/borg/reader"
-
 	"github.com/lightwebinc/bsecret/internal/limits"
 	"github.com/lightwebinc/bsecret/internal/secrec"
 )
@@ -173,7 +171,13 @@ func firstLine(s string) string {
 }
 
 // SubjectID is the txid of a BEEF's subject.
-func SubjectID(beef []byte) string { return reader.SubjectID(beef) }
+func SubjectID(beef []byte) string {
+	_, _, id, err := guard.ParseBEEF(beef, len(beef))
+	if err != nil || id == nil {
+		return ""
+	}
+	return id.String()
+}
 
 // Held asks whether host answers a question with an output whose subject is
 // txid: a publisher's confirmation that a host holds the object (spec

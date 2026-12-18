@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/lightwebinc/bcommon/termsafe"
+	"github.com/lightwebinc/borg/enforce"
+	"github.com/lightwebinc/borg/reader"
 
 	"github.com/lightwebinc/bsecret/internal/engine"
 	"github.com/lightwebinc/bsecret/internal/secrec"
@@ -64,7 +66,8 @@ func (g *global) ready(ctx context.Context, w *writer) (*engine.Writer, error) {
 // werr puts a publisher's refusals in the command's exit codes: evidence
 // that failed closed, a content key used before, a transition another beat
 // to the chain and a sweep the network refused are refused (exit 1); wraps not yet published are
-// incomplete (exit 3).
+// incomplete (exit 3), as is a governor the hosts and the spend source
+// could not establish.
 func werr(err error) error {
 	var lost *engine.LostError
 	var swept *engine.SweepRefusedError
@@ -78,6 +81,9 @@ func werr(err error) error {
 	case errors.Is(err, engine.ErrStale), errors.Is(err, secrec.ErrReuse), errors.As(err, &lost), errors.As(err, &swept):
 		return refused("%v", err)
 	case errors.Is(err, engine.ErrUnwrapped):
+		return incomplete("%v", err)
+	case errors.Is(err, reader.ErrUnverified), errors.Is(err, reader.ErrNoOrg), errors.Is(err, reader.ErrUnresolved):
+		// The governor could not be established: nothing is proved wrong.
 		return incomplete("%v", err)
 	}
 	return err
@@ -339,24 +345,7 @@ func (g *global) keysFor(o *opened) (vread.Keys, string, error) {
 		if k, ok := cache[epoch]; ok {
 			return k, nil
 		}
-		k, refused, err := vread.OpenEpoch(ctx, o.t.groups, s, me, o.group, epoch)
-		// A hall host whose wrap does not verify is named and leaves the
-		// read incomplete, also when another host's wrap opened the key.
-		if !errors.Is(err, vread.ErrNoWrap) {
-			// A NoWrapError names them itself.
-			for _, r := range refused {
-				g.say("%s", vread.HallRefused(r))
-			}
-		}
-		// An answer over borg's bound is named the same way: what the host
-		// answered past the bound is not read.
-		for _, r := range refused {
-			if vread.Overfull(r) {
-				o.leave(incomplete("a hall host answered over borg's bound (%s); what it answered past the bound is not read", r.Reason))
-			} else {
-				o.leave(incomplete("a hall host answered a wrap that does not verify; it is not used"))
-			}
-		}
+		k, err := vread.OpenEpoch(ctx, s, me, o.group, epoch)
 		if err == nil {
 			cache[epoch] = k
 		}
@@ -449,9 +438,20 @@ func cmdGet(ctx context.Context, g *global, args []string) error {
 	if err != nil {
 		return err
 	}
+	// A member is released a value only when the governor allows it: no
+	// key is opened before.
+	var verdict *enforce.Verdict
+	if keys.Owner == nil {
+		if verdict, err = g.release(ctx, o, name); err != nil {
+			return err
+		}
+	}
 	rd, later, err := g.readOne(ctx, o, keys, id, name, *version)
 	if err != nil {
 		return err
+	}
+	if verdict != nil {
+		g.keepReceipt(st, t.vaultHex(), name, rd.Car.Carrier.Secret.Version, verdict)
 	}
 	car := rd.Car
 	head := o.chain.Head().Token.Vault
@@ -508,6 +508,47 @@ func cmdGet(ctx context.Context, g *global, args []string) error {
 	return o.problem
 }
 
+// release asks the vault's governor, by borg's strict enforce, whether this
+// home's key may have name's value released to it (vread.Release). A deny,
+// or a governor that cannot be read, is no release: the read stops before
+// any key is opened.
+func (g *global) release(ctx context.Context, o *opened, name string) (*enforce.Verdict, error) {
+	e, err := g.openWallet()
+	if err != nil {
+		return nil, usage("reading a value needs this identity's key: %v", err)
+	}
+	s := e.Signer()
+	head := o.chain.Head().Token.Vault
+	v, err := vread.Release(ctx, o.t.groups, head.Hall, head.Origin, s, s.Identity.Compressed(), name)
+	if err != nil {
+		return nil, incomplete("the governor %s could not be asked for the release of %s (%s): nothing is released", vread.OriginHex(head.Origin), termsafe.Abbrev(name), firstLine(err.Error()))
+	}
+	if !v.Allow {
+		return nil, refused("the governor %s DENIES the release of %s to this key (%s): it is not read", vread.OriginHex(head.Origin), termsafe.Abbrev(name), v.Reason)
+	}
+	g.say("release %s allowed by the governor %s; its receipt is kept", vread.ReleasePermission(name), vread.Short(vread.OriginHex(head.Origin)))
+	return v, nil
+}
+
+// keepReceipt keeps a release's signed receipt in the home, when there is
+// one; without a home it is printed, so it is never lost.
+func (g *global) keepReceipt(st *state.State, vault, name string, version uint64, v *enforce.Verdict) {
+	r := state.Receipt{Vault: vault, Secret: name, Version: version, Record: hex.EncodeToString(v.Record), Signature: hex.EncodeToString(v.Signature)}
+	if st == nil {
+		g.say("receipt %s %s", r.Record, r.Signature)
+		return
+	}
+	st.Receipts = append(st.Receipts, r)
+	if n := len(st.Receipts) - maxReceipts; n > 0 {
+		st.Receipts = st.Receipts[n:]
+	}
+}
+
+// maxReceipts bounds the receipts a home keeps: the oldest go first, so a
+// server that releases on every refresh does not grow its home without
+// end.
+const maxReceipts = 1024
+
 // readOne reads one secret of an opened vault: the carrier pick finds,
 // opened with every check in the signed order. later is set when a later
 // version exists that does not link to the listed one.
@@ -534,11 +575,9 @@ func (g *global) freshness(ctx context.Context, o *opened) (string, bool, error)
 	if err != nil || !fresh {
 		return word, fresh, err
 	}
-	if sp := g.spends(); sp != nil {
-		if gerr := vread.GroupFresh(ctx, sp, sp.TxRaw, o.group, time.Now()); gerr != nil {
-			g.say("group   the latest token the hall's hosts answer for the group is not known to be its latest (%s): the group may have removed a member since, so the value is not reported current", firstLine(gerr.Error()))
-			return word, false, nil
-		}
+	if gerr := vread.GroupFresh(ctx, o.t.groups, o.group); gerr != nil {
+		g.say("group   the governor's tip the hall's hosts answer is not known to be its latest (%s): the group may have removed a member since, so the value is not reported current", firstLine(gerr.Error()))
+		return word, false, nil
 	}
 	return word, true, nil
 }

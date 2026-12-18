@@ -3,457 +3,409 @@ package testhost
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"sort"
-	"strconv"
-	"time"
+	"sync"
 
+	"github.com/bsv-blockchain/go-sdk/chainhash"
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
-	"github.com/bsv-blockchain/go-sdk/transaction"
-
-	"github.com/lightwebinc/bcommon/bwallet"
-	"github.com/lightwebinc/bcommon/carrier"
-	"github.com/lightwebinc/bcommon/mint"
-	"github.com/lightwebinc/bcommon/nodeapi"
-	"github.com/lightwebinc/bcommon/producer"
-	"github.com/lightwebinc/bcommon/publish"
-	"github.com/lightwebinc/bcommon/pushdrop"
 
 	"github.com/lightwebinc/borg/borgrec"
+	"github.com/lightwebinc/borg/borgtest"
+	"github.com/lightwebinc/borg/hostclient"
+	"github.com/lightwebinc/borg/reader"
 )
 
-// borgIndex is what a hall's lookup service answers a vault's reader: the
-// group tokens by chain and seq, and the wrap carriers.
-type borgIndex struct {
-	tokens map[string]*borgTok
-	wraps  map[string]*borgWrap
-}
-
-type borgTok struct {
-	txid   string
-	hall   string
-	org    string
-	group  string
-	seq    uint64
-	stored []byte
-}
-
-type borgWrap struct {
-	txid string
-	hall string
-	org  string
-	beef []byte
-	wrap *borgrec.WrapRecord
-}
-
-func newBorgIndex() *borgIndex {
-	return &borgIndex{tokens: map[string]*borgTok{}, wraps: map[string]*borgWrap{}}
-}
-
-func (x *borgIndex) admit(hall, id string, beef []byte, tx *transaction.Transaction, a *borgrec.Admission) {
-	switch a.Kind {
-	case borgrec.TxWrap:
-		x.wraps[id] = &borgWrap{txid: id, hall: hall, org: hex.EncodeToString(a.Carrier.Owner), beef: beef, wrap: a.Carrier.Wrap}
-	case borgrec.TxGroupToken:
-		stored, err := cloneTx(tx).AtomicBEEF(false)
-		if err != nil {
-			return
-		}
-		g := a.Token.Group
-		x.tokens[id] = &borgTok{txid: id, hall: hall, org: hex.EncodeToString(g.Org), group: hex.EncodeToString(g.Group[:]), seq: g.Seq, stored: stored}
-	}
-}
-
-// answer answers the ls_borg classes a vault's reader asks: a group's
-// latest token and its token at a seq, the organization's groups, and the
-// wraps of an epoch.
-func (x *borgIndex) answer(q *borgrec.Question) ([]Output, error) {
-	m := q.Members
-	rows := func(group string) map[uint64][]*borgTok {
-		out := map[uint64][]*borgTok{}
-		for _, t := range x.tokens {
-			if t.hall == m["hall"] && (t.org == m["org"] || t.org == m["groupsOf"]) && t.group == group {
-				out[t.seq] = append(out[t.seq], t)
-			}
-		}
-		return out
-	}
-	toks := func(rs []*borgTok) []Output {
-		sort.Slice(rs, func(i, j int) bool { return rs[i].txid < rs[j].txid })
-		out := []Output{}
-		for _, t := range limit(rs, q.Class.Limit) {
-			out = append(out, Output{Beef: t.stored})
-		}
-		return out
-	}
-	top := func(by map[uint64][]*borgTok) []*borgTok {
-		var best uint64
-		found := false
-		for s := range by {
-			if !found || s > best {
-				best, found = s, true
-			}
-		}
-		return by[best]
-	}
-	switch q.Class.Name {
-	case "group":
-		return toks(top(rows(m["group"]))), nil
-	case "group-seq":
-		s, _ := strconv.ParseUint(m["seq"], 10, 64)
-		return toks(rows(m["group"])[s]), nil
-	case "groups", "groups-after":
-		ids := map[string]bool{}
-		for _, t := range x.tokens {
-			if t.hall == m["hall"] && t.org == m["groupsOf"] && (m["after"] == "" || t.group > m["after"]) {
-				ids[t.group] = true
-			}
-		}
-		order := make([]string, 0, len(ids))
-		for g := range ids {
-			order = append(order, g)
-		}
-		sort.Strings(order)
-		out := []Output{}
-		for _, g := range limit(order, q.Class.Limit) {
-			if rs := top(rows(g)); len(rs) > 0 {
-				out = append(out, Output{Beef: rs[0].stored})
-			}
-		}
-		return out, nil
-	case "wraps", "wraps-after", "wrap":
-		e, _ := strconv.ParseUint(m["epoch"], 10, 32)
-		var rs []*borgWrap
-		for _, w := range x.wraps {
-			if w.hall != m["hall"] || w.org != m["org"] || hex.EncodeToString(w.wrap.Group[:]) != m["group"] || w.wrap.Epoch != e {
-				continue
-			}
-			if a := m["after"]; a != "" && w.txid <= a {
-				continue
-			}
-			if k := m["member"]; k != "" {
-				found := false
-				for _, r := range w.wrap.Recipients() {
-					found = found || hex.EncodeToString(r) == k
-				}
-				if !found {
-					continue
-				}
-			}
-			rs = append(rs, w)
-		}
-		sort.Slice(rs, func(i, j int) bool { return rs[i].txid < rs[j].txid })
-		out := []Output{}
-		for _, w := range limit(rs, q.Class.Limit) {
-			out = append(out, Output{Beef: w.beef})
-		}
-		return out, nil
-	}
-	return nil, fmt.Errorf("class %s is not answered here", q.Class.Name)
-}
-
-// Take offers a BEEF to the host under a topic, as a submission does, and
-// reports whether it admitted anything.
-func (h *Host) Take(topic string, beef []byte) (bool, error) {
-	rec := &recorder{header: map[string][]string{}, code: 200}
-	req, err := newSubmit(topic, beef)
-	if err != nil {
-		return false, err
-	}
-	h.ServeHTTP(rec, req)
-	if rec.code != 200 {
-		return false, fmt.Errorf("status %d: %s", rec.code, rec.body.String())
-	}
-	return !bytes.Contains(rec.body.Bytes(), []byte(`"outputsToAdmit":[]`)), nil
-}
-
-// Borg is an organization's borg tooling reduced to what a vault needs of
-// it: a hall, groups whose tokens are real mined transactions under borg's
-// own derivations and records (borgrec), epoch keys sampled at random and
-// wrapped to each member and to the organization's signer key, and
-// removals that begin a new epoch. Its home holds an identity.json as a
-// borg home does, which is what a bsecret home is made around. It issues no
-// grant and keeps no organization chain: neither a host's admission of a
-// group token nor a vault's reader looks at one.
+// Borg is a vault's governor, a borg version 2 organization, in borg's own
+// test world (borgtest), served by two hosts of its hall over HTTP
+// (borgtest.HTTPHost), as bsecret reads it through hostclient. Groups are
+// records in the organization's chain; every member is a key a test
+// registered with Member, so its epoch wraps can be built.
 type Borg struct {
-	Home  string
-	Hall  string
-	e     *bwallet.Embedded
-	rpc   *nodeapi.RPC
-	asset *nodeapi.Asset
-	hosts []*Host
-	chain map[string]*borgGroup
-	// NoWraps holds back the wraps of every epoch begun while it is set,
-	// until Wrap is called: a new epoch whose key is not yet released.
+	W    *borgtest.World
+	O    *borgtest.Org
+	A, B *borgtest.HTTPHost
+	Hall string
+	// Rewrite, when set for a host (0 is A, 1 is B), rewrites its answer
+	// to a lookup: a hall host that withholds, floods or serves other
+	// bytes. The hosts' URLs are fronts that apply it.
+	Rewrite [2]func(q hostclient.Question, outs []BorgOutput) []BorgOutput
+	fronts  [2]*httptest.Server
+	rmu     sync.Mutex
+	// wmu guards the world: a test's steps against readers that ask its
+	// spends and headers from other goroutines.
+	wmu sync.Mutex
+	// NoWraps, when set, publishes a new epoch without its wraps: Wrap
+	// publishes them later.
 	NoWraps bool
-	// NoSigner leaves the organization's signer key out of new groups.
-	NoSigner bool
-	rec      *transaction.Transaction
-	recNext  uint32
+	// At, when set, is the height the tests' own chain is at: the
+	// governor's tokens are mined above it, so heights from both chains
+	// read in one order.
+	At func() uint32
+
+	minted  bool
+	parties map[string]borgtest.Party
+	groups  map[string]*borgGroup
+	release map[string][]borgrec.Entry
+	wraps   [][32]byte
 }
 
 type borgGroup struct {
 	id      [borgrec.GroupIDLen]byte
-	members map[string]bool
-	last    *transaction.Transaction
-	record  *borgrec.Group
-	keys    map[uint64][32]byte
-	ids     map[uint64][32]byte
-	wrapped map[uint64]map[string]bool
+	name    string
+	members [][]byte
+	gseq    uint64
+	epoch   uint64
+	prev    [32]byte
+	// epochSeqs are the gseqs of the records that began each epoch.
+	epochSeqs []uint64
 }
 
-var borgProfile = bwallet.Profile{FundProtocol: borgrec.Protocol, FundKeyID: borgrec.KeyFund, FundBasket: "borg fund",
-	Version: "borg-1", LegacyPoolFile: "borg-pool.json"}
+// signer is the device that signs the governor's steps.
+var signer = borgtest.Devices[0]
 
-func borgParams(d pushdrop.Derivation) carrier.Params {
-	return carrier.Params{Derivation: d, FundingTag: borgrec.TagFunding, ValidatePayload: func([]byte) error { return nil }, ErrIdentity: borgrec.ErrIdentity}
+// NewBorg makes a governor in hall borgtest.Hall, named by salt, and its two
+// hosts. Close stops them.
+func NewBorg(salt string) *Borg {
+	w := borgtest.NewWorld()
+	b := &Borg{W: w, O: borgtest.NewOrg(w, borgtest.Hall, borgtest.Root, salt), Hall: borgtest.Hall,
+		parties: map[string]borgtest.Party{}, groups: map[string]*borgGroup{}, release: map[string][]borgrec.Entry{}}
+	b.A, b.B = borgtest.NewHTTPHost(w), borgtest.NewHTTPHost(w)
+	for i, h := range []*borgtest.HTTPHost{b.A, b.B} {
+		b.fronts[i] = httptest.NewServer(b.front(i, h))
+	}
+	return b
 }
 
-// NewBorg makes an organization whose home is dir, funded from the chain
-// served at chainURL, in a new hall the hosts carry.
-func NewBorg(dir, chainURL string, hosts ...*Host) (*Borg, error) {
-	e, err := bwallet.Create(dir, borgProfile)
-	if err != nil {
-		return nil, err
+// Close stops the hosts.
+func (b *Borg) Close() {
+	for _, f := range b.fronts {
+		f.Close()
 	}
-	e.Originator = "borg"
-	hall, err := borgrec.NewHall("example", rand.Reader)
-	if err != nil {
-		return nil, err
-	}
-	b := &Borg{Home: dir, Hall: hall, e: e, hosts: hosts, chain: map[string]*borgGroup{},
-		rpc: &nodeapi.RPC{URL: chainURL + "/rpc", User: "bitcoin", Pass: "bitcoin", ID: "borg"}, asset: &nodeapi.Asset{Base: chainURL}}
-	for _, h := range hosts {
-		h.CarryHall(hall)
-	}
-	if _, _, err := bwallet.FundFromCoinbase(context.Background(), e.Signer(), e.Pool, b.rpc, b.asset, 104, bwallet.DefaultFundBatch); err != nil {
-		return nil, err
-	}
-	return b, nil
+	b.A.Close()
+	b.B.Close()
 }
 
-// Identity is the organization's identity key, hex.
-func (b *Borg) Identity() string { return b.e.Signer().IdentityHex() }
+// URLs are the hall's hosts, as a reader asks them.
+func (b *Borg) URLs() []string { return []string{b.fronts[0].URL, b.fronts[1].URL} }
 
-// Key is the organization's identity key, compressed.
-func (b *Borg) Key() []byte { return b.e.Signer().Identity.Compressed() }
-
-// Signer is the organization's signer key, compressed.
-func (b *Borg) Signer() []byte {
-	k, err := borgrec.SignerKey(b.Key())
-	if err != nil {
-		panic(err)
-	}
-	return k
+// BorgOutput is one output of a lookup answer.
+type BorgOutput struct {
+	Beef        []byte `json:"beef"`
+	OutputIndex uint32 `json:"outputIndex"`
+	Context     []byte `json:"context,omitempty"`
 }
 
-func (b *Borg) payer() (*producer.Payer, error) {
-	tip, err := b.asset.BestHeader(context.Background())
-	if err != nil {
-		return nil, err
-	}
-	s := b.e.Signer()
-	return &producer.Payer{Pool: b.e.Pool, Tip: tip.Height, Keys: map[string]*bwallet.Signer{s.IdentityHex(): s},
-		Kept:    &producer.Kept{Load: func(string) (*transaction.Transaction, error) { return nil, errors.New("not kept") }},
-		Settler: &publish.RPCSettler{RPC: b.rpc}, Asset: b.asset, Fees: mint.DefaultFees, Poll: time.Millisecond}, nil
+// SetRewrite sets host i's rewrite (nil: answer as the host does).
+func (b *Borg) SetRewrite(i int, f func(q hostclient.Question, outs []BorgOutput) []BorgOutput) {
+	b.rmu.Lock()
+	defer b.rmu.Unlock()
+	b.Rewrite[i] = f
 }
 
-// settle mines tx and returns it with its proof.
-func (b *Borg) settle(p *producer.Payer, what string, tx *transaction.Transaction) error {
-	mp, h, err := p.SettleAndWait(context.Background(), what, tx)
-	if err != nil {
-		return err
-	}
-	tx.MerklePath = mp
-	p.Change(tx, h, mp)
-	return nil
+// front serves host h, its output-list answers through Rewrite[i].
+func (b *Borg) front(i int, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b.rmu.Lock()
+		f := b.Rewrite[i]
+		b.rmu.Unlock()
+		if f == nil || r.URL.Path != "/lookup" {
+			h.ServeHTTP(w, r)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "body", http.StatusBadRequest)
+			return
+		}
+		var q struct {
+			Query hostclient.Question `json:"query"`
+		}
+		_ = json.Unmarshal(body, &q)
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, r)
+		var a struct {
+			Type    string       `json:"type"`
+			Outputs []BorgOutput `json:"outputs"`
+		}
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &a) != nil || a.Type != "output-list" {
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+			return
+		}
+		outs := f(q.Query, a.Outputs)
+		if outs == nil {
+			outs = []BorgOutput{}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"type": "output-list", "outputs": outs})
+	})
 }
 
-// tree mints and mines a funding tree of count outputs under d.
-func (b *Borg) tree(d pushdrop.Derivation, count int) (*transaction.Transaction, error) {
-	ctx := context.Background()
-	s := b.e.Signer()
-	lock, err := carrier.FundingLock(ctx, s, s.Originator, borgParams(d))
-	if err != nil {
-		return nil, err
+// IsWrap reports a carrier question for one of the wraps' carriers.
+func (b *Borg) IsWrap(q hostclient.Question) bool {
+	if q.Class != hostclient.ClassCarrier {
+		return false
 	}
-	p, err := b.payer()
-	if err != nil {
-		return nil, err
-	}
-	fee, err := p.Take(ctx)
-	if err != nil {
-		return nil, err
-	}
-	change, err := s.FundScript()
-	if err != nil {
-		return nil, err
-	}
-	tx, err := mint.FundingTree(lock, count, 1, fee, change, mint.DefaultFees)
-	if err != nil {
-		return nil, err
-	}
-	return tx, b.settle(p, "tree", tx)
-}
-
-// publish offers a BEEF to every host that is up.
-func (b *Borg) publish(beef []byte) error {
-	took := 0
-	for _, h := range b.hosts {
-		if ok, err := h.Take(borgrec.Topic(b.Hall), beef); err == nil && ok {
-			took++
+	for _, c := range b.wraps {
+		if q.Commitment == hex.EncodeToString(c[:]) {
+			return true
 		}
 	}
-	if took == 0 {
-		return errors.New("no host admitted the object")
-	}
-	return nil
+	return false
 }
 
-func sortKeys(a [][]byte) {
-	sort.Slice(a, func(i, j int) bool { return bytes.Compare(a[i], a[j]) < 0 })
+// Origin is the governor's origin; OriginHex in hex.
+func (b *Borg) Origin() [borgrec.OriginLen]byte { return b.O.Origin }
+
+// OriginHex is the governor's origin in hex.
+func (b *Borg) OriginHex() string { return hex.EncodeToString(b.O.Origin[:]) }
+
+// Spends and Headers are the world's spend source and header chain, which
+// the reader needs to verify the governor.
+func (b *Borg) Spends() reader.Spends { return lockedSpends{b} }
+
+// Headers is the world's header chain.
+func (b *Borg) Headers() reader.Headers { return lockedHeaders{b} }
+
+type lockedSpends struct{ b *Borg }
+
+func (l lockedSpends) Spend(ctx context.Context, o [borgrec.OriginLen]byte) (reader.Spend, error) {
+	l.b.wmu.Lock()
+	defer l.b.wmu.Unlock()
+	return l.b.W.Spends().Spend(ctx, o)
 }
 
-func (g *borgGroup) list() [][]byte {
-	out := make([][]byte, 0, len(g.members))
-	for m := range g.members {
-		out = append(out, []byte(m))
+type lockedHeaders struct{ b *Borg }
+
+func (l lockedHeaders) IsValidRootForHeight(ctx context.Context, root *chainhash.Hash, height uint32) (bool, error) {
+	l.b.wmu.Lock()
+	defer l.b.wmu.Unlock()
+	return l.b.W.Headers().IsValidRootForHeight(ctx, root, height)
+}
+
+func (l lockedHeaders) CurrentHeight(ctx context.Context) (uint32, error) {
+	l.b.wmu.Lock()
+	defer l.b.wmu.Unlock()
+	return l.b.W.Headers().CurrentHeight(ctx)
+}
+
+func (l lockedHeaders) HashAt(ctx context.Context, height uint32) (chainhash.Hash, error) {
+	l.b.wmu.Lock()
+	defer l.b.wmu.Unlock()
+	return l.b.W.Headers().HashAt(ctx, height)
+}
+
+// Member registers a key that may be made a member.
+func (b *Borg) Member(name string, k *ec.PrivateKey) {
+	p := borgtest.NewParty(name, k)
+	b.parties[string(p.Pub())] = p
+}
+
+func (b *Borg) party(key []byte) (borgtest.Party, error) {
+	p, ok := b.parties[string(key)]
+	if !ok {
+		return borgtest.Party{}, fmt.Errorf("testhost: key %x is not registered (Borg.Member)", key)
 	}
-	sortKeys(out)
+	return p, nil
+}
+
+// step mines add and remove on the governor's chain, minting it first, and
+// lets the hosts answer it.
+func (b *Borg) step(add, remove []borgrec.Entry) {
+	b.wmu.Lock()
+	defer b.wmu.Unlock()
+	if b.At != nil {
+		if h := b.At() + 1; h > b.O.Height {
+			b.O.Height = h
+		}
+	}
+	if !b.minted {
+		b.O.Mint(borgtest.Signers(borgtest.AllPerms, signer), add...)
+		b.minted = true
+	} else {
+		b.O.Step(signer, add, remove)
+	}
+	b.sync()
+}
+
+// Sync lets both hosts answer everything the world holds.
+func (b *Borg) Sync() {
+	b.wmu.Lock()
+	defer b.wmu.Unlock()
+	b.sync()
+}
+
+func (b *Borg) sync() {
+	b.A.Sync()
+	b.B.Sync()
+}
+
+func sortKeys(a [][]byte) [][]byte {
+	out := append([][]byte(nil), a...)
+	sort.Slice(out, func(i, j int) bool { return bytes.Compare(out[i], out[j]) < 0 })
 	return out
 }
 
-// token mints the group's next token, mines it and publishes it.
-func (b *Borg) token(g *borgGroup, rec *borgrec.Group, parent *transaction.Transaction, vout uint32, d pushdrop.Derivation) error {
-	ctx := context.Background()
-	s := b.e.Signer()
-	raw, err := rec.Encode()
+// record publishes the group's next record: add and remove members, and a
+// new epoch when begin is set, its key wrapped to every member after it,
+// the wraps named in the record. It returns the record's entry.
+func (b *Borg) record(g *borgGroup, add, remove [][]byte, begin, wrap bool) (borgrec.Entry, error) {
+	before := g.members
+	next := map[string][]byte{}
+	for _, m := range before {
+		next[string(m)] = m
+	}
+	for _, m := range remove {
+		delete(next, string(m))
+	}
+	for _, m := range add {
+		next[string(m)] = m
+	}
+	var members [][]byte
+	for _, m := range next {
+		members = append(members, m)
+	}
+	members = sortKeys(members)
+	gseq, epoch, epochSeq := g.gseq+1, g.epoch, uint64(0)
+	if g.prev == ([32]byte{}) {
+		gseq = 0
+	} else if begin {
+		epoch++
+	}
+	if begin {
+		epochSeq = gseq
+	} else {
+		epochSeq = b.epochSeq(g)
+	}
+	rec := b.O.GroupRecord(g.id, gseq, epoch, epochSeq, g.prev, before, add, remove)
+	rec.Name = g.name
+	if wrap {
+		var ps []borgtest.Party
+		for _, m := range members {
+			p, err := b.party(m)
+			if err != nil {
+				return borgrec.Entry{}, err
+			}
+			ps = append(ps, p)
+		}
+		wr, err := borgtest.WrapTo(b.O, borgtest.Root, g.id, epoch, rec.Commitment, b.O.EpochKey(g.id, epoch), ps...)
+		if err != nil {
+			return borgrec.Entry{}, err
+		}
+		c := b.O.Wrap(borgtest.Root, wr)
+		rec.Wraps = [][32]byte{c}
+		b.wraps = append(b.wraps, c)
+	}
+	e, c := b.O.Group(borgtest.Root, rec)
+	g.members, g.gseq, g.epoch, g.prev = members, gseq, epoch, c
+	if begin {
+		g.epochSeqs = append(g.epochSeqs, gseq)
+	}
+	return e, nil
+}
+
+func (b *Borg) epochSeq(g *borgGroup) uint64 { return g.epochSeqs[len(g.epochSeqs)-1] }
+
+// CreateGroup creates a group of members (registered keys, compressed),
+// grants each membership of the governor, and binds the release of every
+// secret to the group (ReleaseRole). It returns the group's identifier,
+// hex.
+func (b *Borg) CreateGroup(name string, members ...[]byte) (string, error) {
+	id := borgtest.GroupID(name + "/" + b.OriginHex())
+	g := &borgGroup{id: id, name: name}
+	e, err := b.record(g, members, nil, true, !b.NoWraps)
 	if err != nil {
-		return err
+		return "", err
 	}
-	lock, err := borgrec.GroupDerivation.Lock(ctx, s, s.Originator, [][]byte{borgrec.TagGroup, raw}, true)
+	add := []borgrec.Entry{e}
+	grants, err := b.grants(members)
 	if err != nil {
-		return err
+		return "", err
 	}
-	p, err := b.payer()
-	if err != nil {
-		return err
+	add = append(add, grants...)
+	gid := hex.EncodeToString(id[:])
+	rel := []borgrec.Entry{
+		b.O.Policy(borgtest.Root, borgrec.Policy{Kind: borgrec.KindDefinition, Role: ReleaseRole, Permissions: []string{"bsecret/release/*"}}),
+		b.O.Policy(borgtest.Root, borgrec.Policy{Kind: borgrec.KindBinding, Role: ReleaseRole, To: id[:]}),
 	}
-	fee, err := p.Take(ctx)
-	if err != nil {
-		return err
+	b.release[gid] = rel
+	add = append(add, rel...)
+	b.groups[gid] = g
+	b.step(add, nil)
+	return gid, nil
+}
+
+// ReleaseRole is the role CreateGroup defines: bsecret/release/* for the
+// group's members.
+const ReleaseRole = "secret-reader"
+
+// Unbind drops the group's release binding and definition: its members
+// hold no release any more.
+func (b *Borg) Unbind(group string) error {
+	rel, ok := b.release[group]
+	if !ok {
+		return errors.New("testhost: the group has no release binding")
 	}
-	change, err := s.FundScript()
-	if err != nil {
-		return err
-	}
-	tx, err := mint.Transition(lock, 1, &mint.Input{Tx: parent, Vout: vout, Unlocker: d.Unlocker(ctx, s, s.Originator)}, fee, change, mint.DefaultFees)
-	if err != nil {
-		return err
-	}
-	if err := b.settle(p, "group token", tx); err != nil {
-		return err
-	}
-	beef, err := borgrec.TokenBEEF(tx, parent)
-	if err != nil {
-		return err
-	}
-	if err := b.publish(beef); err != nil {
-		return fmt.Errorf("group token seq %d: %w", rec.Seq, err)
-	}
-	g.last, g.record = tx, rec
-	if rec.BeginsEpoch() {
-		g.ids[rec.Epoch] = borgrec.EpochID(raw)
-	}
+	delete(b.release, group)
+	b.step(nil, rel)
 	return nil
 }
 
-// CreateGroup creates a group of members (identity keys, compressed), with
-// the organization's signer key among them, and wraps epoch 0's key to
-// each. It returns the group's identifier, hex.
-func (b *Borg) CreateGroup(name string, members ...[]byte) (string, error) {
-	gid, err := borgrec.NewGroupID(rand.Reader)
-	if err != nil {
-		return "", err
+func (b *Borg) grants(keys [][]byte) ([]borgrec.Entry, error) {
+	var out []borgrec.Entry
+	for _, k := range keys {
+		p, err := b.party(k)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, b.O.Grant(signer, p, borgrec.VerbMember, grantExpiry, false))
 	}
-	g := &borgGroup{id: gid, members: map[string]bool{}, keys: map[uint64][32]byte{}, ids: map[uint64][32]byte{}, wrapped: map[uint64]map[string]bool{}}
-	for _, m := range members {
-		g.members[string(m)] = true
-	}
-	if !b.NoSigner {
-		g.members[string(b.Signer())] = true
-	}
-	k, err := borgrec.SampleKey(nil)
-	if err != nil {
-		return "", err
-	}
-	all := g.list()
-	rec := &borgrec.Group{Hall: b.Hall, Org: b.Key(), Group: gid, Name: name, Commitment: borgrec.Commitment(k), Add: all,
-		Count: uint64(len(all)), Members: borgrec.MembersRoot(all), Created: uint64(time.Now().Unix())} //nolint:gosec // a clock after 1970
-	tree, err := b.tree(borgrec.ChainDerivation, 2)
-	if err != nil {
-		return "", err
-	}
-	g.keys[0] = k
-	if err := b.token(g, rec, tree, 0, borgrec.ChainDerivation); err != nil {
-		return "", err
-	}
-	id := hex.EncodeToString(gid[:])
-	b.chain[id] = g
-	return id, b.wrapOwed(g)
+	return out, nil
 }
 
-// Change mints the group's next token: add and remove members; a removal,
-// or rotate, begins a new epoch with a fresh key, wrapped to the members
-// who remain.
+// Change publishes the group's next record: add and remove members; a
+// removal, or rotate, begins a new epoch, its key wrapped to every member
+// after it.
 func (b *Borg) Change(group string, add, remove [][]byte, rotate bool) error {
-	g := b.chain[group]
-	if g == nil {
-		return fmt.Errorf("no group %s", group)
+	g, ok := b.groups[group]
+	if !ok {
+		return fmt.Errorf("testhost: no group %s", group)
 	}
-	pred := g.record
-	rec := *pred
-	rec.Seq, rec.Prev, rec.Created = pred.Seq+1, [32]byte(*g.last.TxID()), uint64(time.Now().Unix()) //nolint:gosec // a clock after 1970
-	rec.Add, rec.Remove = nil, nil
-	for _, m := range remove {
-		if !g.members[string(m)] {
-			return fmt.Errorf("%x is not a member", m)
-		}
-		delete(g.members, string(m))
-		rec.Remove = append(rec.Remove, m)
-	}
-	for _, m := range add {
-		g.members[string(m)] = true
-		rec.Add = append(rec.Add, m)
-	}
-	sortKeys(rec.Add)
-	sortKeys(rec.Remove)
-	all := g.list()
-	rec.Count, rec.Members = uint64(len(all)), borgrec.MembersRoot(all)
-	if rotate || len(remove) > 0 {
-		k, err := borgrec.SampleKey(nil)
-		if err != nil {
-			return err
-		}
-		rec.Epoch, rec.EpochSeq, rec.Commitment = pred.Epoch+1, rec.Seq, borgrec.Commitment(k)
-		g.keys[rec.Epoch] = k
-	}
-	if err := borgrec.CheckGroupTransition(pred, [32]byte(*g.last.TxID()), &rec); err != nil {
+	begin := rotate || len(remove) > 0
+	e, err := b.record(g, add, remove, begin, begin && !b.NoWraps)
+	if err != nil {
 		return err
 	}
-	if err := b.token(g, &rec, g.last, 0, borgrec.GroupDerivation); err != nil {
+	es := []borgrec.Entry{e}
+	grants, err := b.grants(add)
+	if err != nil {
 		return err
 	}
-	if b.NoWraps {
-		return nil
+	b.step(append(es, grants...), nil)
+	return nil
+}
+
+// Wrap publishes the current epoch's wraps to every member, in a record
+// of the epoch that names them: what NoWraps held back.
+func (b *Borg) Wrap(group string) error {
+	g, ok := b.groups[group]
+	if !ok {
+		return fmt.Errorf("testhost: no group %s", group)
 	}
-	return b.wrapOwed(g)
+	e, err := b.record(g, nil, nil, false, true)
+	if err != nil {
+		return err
+	}
+	b.step([]borgrec.Entry{e}, nil)
+	return nil
 }
 
 // Remove removes one member: a new epoch.
@@ -461,98 +413,31 @@ func (b *Borg) Remove(group string, member []byte) error {
 	return b.Change(group, nil, [][]byte{member}, false)
 }
 
-// Add adds one member under the current epoch.
+// Add adds one member under a new epoch, its key wrapped to every
+// member: a member added under the current epoch would hold no wrap of it.
 func (b *Borg) Add(group string, member []byte) error {
-	return b.Change(group, [][]byte{member}, nil, false)
+	return b.Change(group, [][]byte{member}, nil, true)
 }
 
 // Rotate begins a new epoch with the same members.
 func (b *Borg) Rotate(group string) error { return b.Change(group, nil, nil, true) }
 
-// Wrap publishes the wraps a group's current epoch owes its members.
-func (b *Borg) Wrap(group string) error {
-	g := b.chain[group]
-	if g == nil {
-		return fmt.Errorf("no group %s", group)
-	}
-	return b.wrapOwed(g)
+// WithholdTip makes every hall host withhold the governor's latest step,
+// as hosts that answer an older state would.
+func (b *Borg) WithholdTip() {
+	b.wmu.Lock()
+	defer b.wmu.Unlock()
+	b.W.Withhold(b.O.Tip())
+	b.sync()
 }
 
-// wrapOwed wraps the current epoch's key to every member not yet wrapped
-// to, in records of up to 8 entries, each on its own record-tree output.
-func (b *Borg) wrapOwed(g *borgGroup) error {
-	ctx := context.Background()
-	s := b.e.Signer()
-	epoch := g.record.Epoch
-	if g.wrapped[epoch] == nil {
-		g.wrapped[epoch] = map[string]bool{}
-	}
-	var owed [][]byte
-	for _, m := range g.list() {
-		if !g.wrapped[epoch][string(m)] {
-			owed = append(owed, m)
-		}
-	}
-	for start := 0; start < len(owed); start += 8 {
-		chunk := owed[start:min(start+8, len(owed))]
-		w := &borgrec.WrapRecord{Hall: b.Hall, Org: b.Key(), Group: g.id, Epoch: epoch, EpochID: g.ids[epoch]}
-		for _, m := range chunk {
-			pub, err := ec.PublicKeyFromBytes(m)
-			if err != nil {
-				return err
-			}
-			entry, err := borgrec.Wrap(ctx, s, b.Key(), pub, g.ids[epoch], uint32(epoch), g.keys[epoch]) //nolint:gosec // a small epoch
-			if err != nil {
-				return err
-			}
-			w.Entries = append(w.Entries, entry)
-		}
-		raw, err := w.Encode()
-		if err != nil {
-			return err
-		}
-		if b.rec == nil || int(b.recNext) >= len(b.rec.Outputs)-1 {
-			if b.rec, err = b.tree(borgrec.RecordDerivation, 16); err != nil {
-				return err
-			}
-			b.recNext = 0
-		}
-		k, err := carrier.Mint(ctx, s, s.Originator, borgParams(borgrec.RecordDerivation), raw, b.rec, b.recNext)
-		if err != nil {
-			return err
-		}
-		b.recNext++
-		beef, err := k.AtomicBEEF(false)
-		if err != nil {
-			return err
-		}
-		if err := b.publish(beef); err != nil {
-			return fmt.Errorf("wrap of epoch %d: %w", epoch, err)
-		}
-		for _, m := range chunk {
-			g.wrapped[epoch][string(m)] = true
-		}
-	}
-	return nil
-}
+// WrapCarriers are the wraps' carriers, as published, oldest first: a
+// test hides one (World.HideCarrier) to make hosts that withhold it.
+func (b *Borg) WrapCarriers() [][32]byte { return append([][32]byte(nil), b.wraps...) }
 
 // Epoch is a group's current epoch.
-func (b *Borg) Epoch(group string) uint64 { return b.chain[group].record.Epoch }
+func (b *Borg) Epoch(group string) uint64 { return b.groups[group].epoch }
 
-// LatestToken is the txid of a group's latest token.
-func (b *Borg) LatestToken(group string) string { return b.chain[group].last.TxID().String() }
-
-// identityKey reads a home's identity key.
-func identityKey(home string) (*ec.PrivateKey, error) {
-	raw, err := os.ReadFile(filepath.Join(home, "identity.json"))
-	if err != nil {
-		return nil, err
-	}
-	var id struct {
-		WIF string `json:"wif"`
-	}
-	if err := json.Unmarshal(raw, &id); err != nil {
-		return nil, err
-	}
-	return ec.PrivateKeyFromWif(id.WIF)
-}
+// grantExpiry is when the stand-in's membership grants end: far enough
+// that no test outlives them.
+const grantExpiry = "2099-01-01T00:00:00Z"

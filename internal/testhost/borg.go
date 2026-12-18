@@ -365,6 +365,36 @@ func (b *Borg) Unbind(group string) error {
 	return nil
 }
 
+// ReleaseOnly defines a role holding release of the named values only and
+// binds it to one key: a release of any other name is not held by it.
+func (b *Borg) ReleaseOnly(role string, key []byte, names ...string) {
+	perms := make([]string, len(names))
+	for i, n := range names {
+		perms[i] = "bsecret/release/" + n
+	}
+	b.step([]borgrec.Entry{
+		b.O.Policy(borgtest.Root, borgrec.Policy{Kind: borgrec.KindDefinition, Role: role, Permissions: perms}),
+		b.O.Policy(borgtest.Root, borgrec.Policy{Kind: borgrec.KindBinding, Role: role, To: key}),
+	}, nil)
+}
+
+// PendingTip makes the spend source show the tip's token output spent by
+// a transaction not yet mined: the governor's next state is not known.
+func (b *Borg) PendingTip() {
+	b.wmu.Lock()
+	defer b.wmu.Unlock()
+	b.W.Unmined(borgrec.Outpoint(b.O.Tip(), borgrec.VoutToken))
+}
+
+// Halt spends the tip's token output to something that is no token: the
+// governor's chain ends.
+func (b *Borg) Halt() {
+	b.wmu.Lock()
+	defer b.wmu.Unlock()
+	b.O.Halt(signer)
+	b.sync()
+}
+
 func (b *Borg) grants(keys [][]byte) ([]borgrec.Entry, error) {
 	var out []borgrec.Entry
 	for _, k := range keys {

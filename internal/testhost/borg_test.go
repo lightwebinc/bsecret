@@ -216,3 +216,56 @@ func TestBorgAddBeginsAnEpoch(t *testing.T) {
 		t.Fatalf("carol: %+v %v", v, err)
 	}
 }
+
+// A release is held per name: a key bound to db/password alone is denied
+// db/other. Strict enforce denies while the governor's next state is
+// pending, though the binding still stands in the last state read: only
+// strict refuses there.
+func TestBorgReleaseIsPerNameAndStrict(t *testing.T) {
+	ctx := context.Background()
+	b := NewBorg("strict")
+	defer b.Close()
+	alice, bob := newMember(t, b, "alice"), newMember(t, b, "bob")
+	gid, err := b.CreateGroup("ops", alice.pub(), bob.pub())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Unbind(gid); err != nil {
+		t.Fatal(err)
+	}
+	b.ReleaseOnly("db-reader", alice.pub(), "db/password")
+	gs := groups(b)
+	release := func(name string) (bool, error) {
+		v, err := vread.Release(ctx, gs, b.Hall, b.Origin(), alice.w, alice.pub(), name)
+		return v.Allow, err
+	}
+	if ok, err := release("db/password"); err != nil || !ok {
+		t.Fatalf("db/password: %v %v", ok, err)
+	}
+	if ok, err := release("db/other"); err != nil || ok {
+		t.Fatalf("db/other is released: %v %v", ok, err)
+	}
+	b.PendingTip()
+	if ok, _ := release("db/password"); ok {
+		t.Fatal("released while the governor's next state is pending")
+	}
+}
+
+// A release is denied once the governor's chain has halted (borg's
+// enforce denies a halted chain strict or not).
+func TestBorgReleaseDeniedAfterHalt(t *testing.T) {
+	ctx := context.Background()
+	b2 := NewBorg("halted")
+	defer b2.Close()
+	carol := newMember(t, b2, "carol")
+	if _, err := b2.CreateGroup("ops", carol.pub()); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := vread.Release(ctx, groups(b2), b2.Hall, b2.Origin(), carol.w, carol.pub(), "x"); err != nil || !v.Allow {
+		t.Fatalf("carol before the halt: %+v %v", v, err)
+	}
+	b2.Halt()
+	if v, _ := vread.Release(ctx, groups(b2), b2.Hall, b2.Origin(), carol.w, carol.pub(), "x"); v.Allow {
+		t.Fatal("released after the governor halted")
+	}
+}

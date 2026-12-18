@@ -225,11 +225,12 @@ func TestServeServesVerifiedValues(t *testing.T) {
 	}
 	// Wait for the removal's own refusal: on a slow runner a walk may first
 	// refuse for another reason (for example "stale" while it catches up).
+	// The refusal is checked as it was answered: a later walk on a slow
+	// runner may fail again and refuse "stale" first.
 	d.until("the removal", func() bool {
-		c, _, body := d.do("GET", "/secrets/db/password", nil)
+		c, m, body = d.do("GET", "/secrets/db/password", nil)
 		return c == http.StatusConflict && strings.Contains(body, "exposed")
 	})
-	c, m, body = d.do("GET", "/secrets/db/password", nil)
 	if _, has := m["value"]; has || !strings.Contains(body, "exposed") || !strings.Contains(body, "unsettled") || standingOfBody(t, m)["vault"] != "behind" {
 		t.Fatalf("refused: %d %s", c, body)
 	}

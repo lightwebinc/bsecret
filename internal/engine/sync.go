@@ -13,8 +13,6 @@ import (
 	"github.com/lightwebinc/bcommon/funding"
 	"github.com/lightwebinc/bcommon/guard"
 
-	"github.com/lightwebinc/borg/reader"
-
 	"github.com/lightwebinc/bsecret/internal/secrec"
 	"github.com/lightwebinc/bsecret/internal/state"
 	"github.com/lightwebinc/bsecret/internal/vread"
@@ -92,7 +90,7 @@ func (e *Engine) Sync(ctx context.Context, crypt string) (*SyncReport, error) {
 		if v == nil {
 			first := cv.Tokens[0].Token.Vault
 			e.St.Vaults = append(e.St.Vaults, state.Vault{ID: idHex, Crypt: crypt, Name: first.Name, Hall: first.Hall,
-				Group: reader.GroupHex(first.Group), Anchor: first.Anchor, Labels: first.Labels})
+				Origin: vread.OriginHex(first.Origin), Group: vread.GroupHex(first.Group), Anchor: first.Anchor, Labels: first.Labels})
 			v = e.St.VaultByID(idHex)
 			rep.NewVaults++
 		}

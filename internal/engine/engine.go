@@ -49,11 +49,9 @@ import (
 	"strings"
 	"time"
 
-	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/script"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
-	"github.com/bsv-blockchain/go-sdk/wallet"
 
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/carrier"
@@ -63,8 +61,6 @@ import (
 	"github.com/lightwebinc/bcommon/producer"
 	"github.com/lightwebinc/bcommon/publish"
 	"github.com/lightwebinc/bcommon/pushdrop"
-
-	"github.com/lightwebinc/borg/reader"
 
 	"github.com/lightwebinc/bcommon/unicast"
 	"github.com/lightwebinc/bsecret/internal/limits"
@@ -127,13 +123,17 @@ type Options struct {
 	// a carrier by lookup for it to count as published; zero is all of
 	// them. A mined object always needs every host.
 	PlaneNeed int
+	// Origin is the governor origin a new vault names (config key origin):
+	// the borg organization whose group keys it (docs/spec.md section 3,
+	// key 20). A vault is not created without one.
+	Origin [secrec.OriginLen]byte
 }
 
 // Legs are the endpoints a publisher talks to. Objects go to exactly one of
 // Facade (mode plane) and Hosts (mode unicast). In mode plane, Direct are
 // the other hosts every mined object is also submitted to. Reader confirms,
 // by lookup, a host that admitted nothing. Groups reads the vault's group
-// from its hall's hosts, through borg's reader. Headers are the publisher's
+// from its governor's hall hosts, through borg's version 2 reader. Headers are the publisher's
 // own block headers: a mined object is published only once its block is in
 // them. Content is where a ciphertext too large to carry is written.
 type Legs struct {
@@ -146,7 +146,7 @@ type Legs struct {
 	Hosts   *unicast.Set
 	Direct  *unicast.Set
 	Reader  *vread.Client
-	Groups  *reader.Client
+	Groups  *vread.Groups
 	Headers chaintracker.ChainTracker
 	Content *vread.Store
 }
@@ -155,17 +155,9 @@ type Legs struct {
 type Engine struct {
 	St     *state.State
 	Signer *bwallet.Signer
-	// Key is the organization's identity private key. It derives the
-	// signer key, the member of the vault's group through which the
-	// organization opens an epoch's key (vread.SignerWallet).
-	Key *ec.PrivateKey
-	// Release, when Key is nil, is the wallet that holds the
-	// organization's identity key: an epoch's key is opened through it, as
-	// the releaser of borg's wrap to the signer key (vread.ReleaserWallet).
-	Release wallet.Interface
-	Pool    *bwallet.Pool
-	Legs    Legs
-	Opts    Options
+	Pool   *bwallet.Pool
+	Legs   Legs
+	Opts   Options
 	// Now is the clock records are stamped with; Sleep waits.
 	Now   func() time.Time
 	Sleep func(ctx context.Context, d time.Duration) error

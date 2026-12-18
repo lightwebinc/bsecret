@@ -12,7 +12,6 @@ import (
 	"github.com/bsv-blockchain/go-sdk/chainhash"
 	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/transaction/chaintracker"
-	"github.com/bsv-blockchain/go-sdk/wallet"
 
 	"github.com/lightwebinc/bcommon/bwallet"
 	"github.com/lightwebinc/bcommon/funding"
@@ -20,8 +19,6 @@ import (
 	"github.com/lightwebinc/bcommon/mint"
 	"github.com/lightwebinc/bcommon/producer"
 	"github.com/lightwebinc/bcommon/pushdrop"
-
-	"github.com/lightwebinc/borg/reader"
 
 	"github.com/lightwebinc/bsecret/internal/limits"
 	"github.com/lightwebinc/bsecret/internal/secrec"
@@ -169,7 +166,7 @@ func (e *Engine) Ready(ctx context.Context, v *state.Vault) (*Writer, error) {
 		return nil, fmt.Errorf("%w: the vault's latest token: %v", ErrStale, err)
 	}
 	by, err := e.Legs.Chain.Spender(ctx, last.Txid, last.Vout)
-	err = reader.QuietSpend(err)
+	err = vread.QuietSpend(err)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the node could not say whether %s.%d is spent: %v", ErrStale, last.Txid, last.Vout, err)
 	}
@@ -181,7 +178,7 @@ func (e *Engine) Ready(ctx context.Context, v *state.Vault) (*Writer, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := vread.GroupFresh(ctx, e.Legs.Chain, e.Legs.Chain.TxRaw, g, e.Now()); err != nil {
+	if err := vread.GroupFresh(ctx, e.Legs.Groups, g); err != nil {
 		return nil, fmt.Errorf("%w: the group: %v", ErrStale, err)
 	}
 	w.Group, w.Stand = g, g.Stand(w.Pred)
@@ -196,14 +193,14 @@ func (e *Engine) Ready(ctx context.Context, v *state.Vault) (*Writer, error) {
 // that moved since Ready is no evidence: fail closed.
 func (e *Engine) refresh(ctx context.Context, w *Writer) error {
 	by, err := e.Legs.Chain.Spender(ctx, w.Last.Txid, w.Last.Vout)
-	err = reader.QuietSpend(err)
+	err = vread.QuietSpend(err)
 	if err != nil {
 		return fmt.Errorf("%w: the node could not say whether %s.%d is spent: %v", ErrStale, w.Last.Txid, w.Last.Vout, err)
 	}
 	if by != "" {
 		return fmt.Errorf("%w: the vault's latest token %s is spent by %s; run `bsecret sync`", ErrStale, Short(w.Last.Txid), Short(by))
 	}
-	if err := vread.GroupFresh(ctx, e.Legs.Chain, e.Legs.Chain.TxRaw, w.Group, e.Now()); err != nil {
+	if err := vread.GroupFresh(ctx, e.Legs.Groups, w.Group); err != nil {
 		return fmt.Errorf("%w: the group: %v", ErrStale, err)
 	}
 	w.At = e.Now()
@@ -232,63 +229,41 @@ func (e *Engine) tokenTx(ctx context.Context, t *state.Token) (*transaction.Tran
 	return tx, nil
 }
 
-// group reads the vault's group through borg's reader.
+// group reads the vault's group through borg's reader, in the governor
+// the vault names.
 func (e *Engine) group(ctx context.Context, v *state.Vault) (*vread.Group, error) {
-	gid, err := reader.ParseGroup(v.Group)
+	gid, err := vread.ParseGroup(v.Group)
 	if err != nil {
 		return nil, err
 	}
-	g, err := vread.ReadGroup(ctx, e.Legs.Groups, v.Hall, e.OrgKey(), gid)
+	origin, err := vread.ParseOrigin(v.Origin)
+	if err != nil {
+		return nil, fmt.Errorf("vault %s: %w", vread.Short(v.ID), err)
+	}
+	g, err := vread.ReadGroup(ctx, e.Legs.Groups, v.Hall, origin, gid)
 	if err != nil {
 		return nil, fmt.Errorf("the vault's group %s in hall %s: %w", v.Group, v.Hall, err)
 	}
-	// What a hall host answered that did not verify, or over borg's bound,
-	// is not used; the host is named.
-	for _, r := range g.Refused {
-		if vread.Overfull(r) {
-			e.note("%s", vread.OverfullWords(r))
-			continue
-		}
-		e.note("hall host %s: REFUSED group token %s (%s): %v", r.Host, vread.Short(r.Txid), r.Reason, r.Err)
-	}
-	if g.Rejoined {
-		e.note("warning: the group re-added a removed key without a new epoch (rejoin-unrotated): that key reads what was written while it was away; rotate the group (borg epoch rotate)")
+	// What a hall host answered that did not verify is not used; the read
+	// rests on what did.
+	for _, f := range g.Faults() {
+		e.note("%s", vread.HallFault(f))
 	}
 	return g, nil
 }
 
-// EpochKey opens the symmetric key of one epoch of the group as the
-// organization: through the wrap borg made to the organization's signer
-// key, by borg's member checks.
+// EpochKey opens the symmetric key of one epoch of the group as this
+// home: a member of the group in its own right, through its own wallet,
+// by borg's member checks. There is no organization signer key in borg
+// version 2: each device that writes is a member.
 func (e *Engine) EpochKey(ctx context.Context, g *vread.Group, epoch uint64) ([32]byte, error) {
-	var w wallet.Interface
-	var pub []byte
-	var err error
-	switch {
-	case e.Key != nil:
-		w, pub, err = vread.SignerWallet(e.Key)
-	case e.Release != nil:
-		w, pub, err = vread.ReleaserWallet(e.Release, e.OrgKey())
-	default:
-		return [32]byte{}, errors.New("the organization's identity key is not open: the signer key cannot be derived")
-	}
-	if err != nil {
-		return [32]byte{}, err
-	}
-	sym, refused, err := vread.OpenEpoch(ctx, e.Legs.Groups, w, pub, g, epoch)
-	// A wrap a hall host answered that does not verify is not used; the
-	// key, when another host's wrap opened it, is bound by the group's
-	// commitment. The host is named.
-	if !errors.Is(err, vread.ErrNoWrap) {
-		for _, r := range refused {
-			e.note("%s", vread.HallRefused(r))
-		}
-	}
+	me := e.OrgKey()
+	sym, err := vread.OpenEpoch(ctx, e.Signer, me, g, epoch)
 	if errors.Is(err, vread.ErrNoWrap) {
-		return [32]byte{}, fmt.Errorf("the organization's signer key %s: %w; a borg command run in the organization's borg home publishes the wraps it still owes", hex.EncodeToString(pub), err)
+		return [32]byte{}, fmt.Errorf("this home's key %s: %w; the governor's borg tooling publishes the wraps it still owes", hex.EncodeToString(me), err)
 	}
 	if err != nil {
-		return [32]byte{}, fmt.Errorf("the organization's signer key %s opens no wrap of epoch %d of the group: %w; run `borg org signer` in the organization's borg home, which makes the signer key a member of every group so that the organization's tooling holds each epoch's key (docs/usage.md)", hex.EncodeToString(pub), epoch, err)
+		return [32]byte{}, fmt.Errorf("this home's key %s opens no wrap of epoch %d of the group: %w; the key must be a member of the group (borg group add), as every device that writes is", hex.EncodeToString(me), epoch, err)
 	}
 	return sym, nil
 }
@@ -307,12 +282,16 @@ func (e *Engine) CreateVault(ctx context.Context, crypt, name, hall string, grou
 	}
 	labels = append([]string(nil), labels...)
 	sort.Strings(labels)
-	probe := &state.Vault{Hall: hall, Group: reader.GroupHex(group)}
+	if e.Opts.Origin == ([secrec.OriginLen]byte{}) {
+		return nil, errors.New("no governor: set origin (config key origin) to the borg organization whose group keys the vault")
+	}
+	origin := vread.OriginHex(e.Opts.Origin)
+	probe := &state.Vault{ID: "new", Hall: hall, Origin: origin, Group: vread.GroupHex(group)}
 	g, err := e.group(ctx, probe)
 	if err != nil {
 		return nil, err
 	}
-	if err := vread.GroupFresh(ctx, e.Legs.Chain, e.Legs.Chain.TxRaw, g, e.Now()); err != nil {
+	if err := vread.GroupFresh(ctx, e.Legs.Groups, g); err != nil {
 		return nil, fmt.Errorf("%w: the group: %v", ErrStale, err)
 	}
 	cur := g.Current()
@@ -325,7 +304,7 @@ func (e *Engine) CreateVault(ctx context.Context, crypt, name, hall string, grou
 		return nil, err
 	}
 	id := secrec.VaultID([32]byte(*chainTree.TxID()), cv)
-	rec := &secrec.Vault{Crypt: crypt, Org: e.OrgKey(), Vault: id, Name: name, Hall: hall, Group: group,
+	rec := &secrec.Vault{Crypt: crypt, Org: e.OrgKey(), Vault: id, Name: name, Hall: hall, Origin: e.Opts.Origin, Group: group,
 		Epoch: cur.Epoch, EpochID: cur.EpochID, Labels: labels, Anchor: anchor, Root: secrec.SetRoot(nil), Created: e.created()}
 	if st := secrec.NewVaultFold().Apply(rec); st != secrec.StatusConsistent {
 		return nil, fmt.Errorf("the vault's first token would fold to %s; it is not built", st)
@@ -335,7 +314,7 @@ func (e *Engine) CreateVault(ctx context.Context, crypt, name, hall string, grou
 		return nil, fmt.Errorf("the vault record breaks its own rules (%s): %w", secrec.Reason(err), err)
 	}
 	vid := hex.EncodeToString(id[:])
-	e.St.Vaults = append(e.St.Vaults, state.Vault{ID: vid, Crypt: crypt, Name: name, Hall: hall, Group: reader.GroupHex(group),
+	e.St.Vaults = append(e.St.Vaults, state.Vault{ID: vid, Crypt: crypt, Name: name, Hall: hall, Origin: origin, Group: vread.GroupHex(group),
 		Anchor: anchor, Labels: labels})
 	v := e.St.VaultByID(vid)
 	tr, tx, err := e.buildToken(ctx, v, 0, b, chainTree, cv, secrec.ChainDerivation)
@@ -377,7 +356,7 @@ func (w *Writer) Build(c Change, created uint64) (*secrec.Vault, []byte, error) 
 		return nil, nil, errors.New("the transition changes nothing; it is not built")
 	}
 	rec := &secrec.Vault{Crypt: pred.Crypt, Org: pred.Org, Vault: pred.Vault, Seq: pred.Seq + 1, Prev: hashOf(w.Last.Txid),
-		Name: pred.Name, Hall: pred.Hall, Group: pred.Group, Epoch: pred.Epoch, EpochID: pred.EpochID,
+		Name: pred.Name, Hall: pred.Hall, Origin: pred.Origin, Group: pred.Group, Epoch: pred.Epoch, EpochID: pred.EpochID,
 		Labels: append([]string(nil), pred.Labels...), Anchor: pred.Anchor, Created: created}
 	if c.Epoch != nil {
 		if c.Epoch.Epoch <= pred.Epoch {
@@ -747,7 +726,7 @@ func (e *Engine) finish(ctx context.Context, v *state.Vault) error {
 // else won, and this one is discarded.
 func (e *Engine) lostOrCopy(ctx context.Context, v *state.Vault, tr *state.Transition, why string, payer *producer.Payer) error {
 	by, err := e.Legs.Chain.Spender(ctx, tr.Parent, tr.ParentVout)
-	err = reader.QuietSpend(err)
+	err = vread.QuietSpend(err)
 	if err != nil {
 		return fmt.Errorf("%s: the node could not say what spends its predecessor, so it is kept and the next command looks again; refused (%s): %w", tr.What, why, err)
 	}

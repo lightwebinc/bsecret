@@ -10,7 +10,6 @@ import (
 
 	"github.com/lightwebinc/bcommon/termsafe"
 
-	"github.com/lightwebinc/borg/borgrec"
 	"github.com/lightwebinc/borg/reader"
 
 	"github.com/lightwebinc/bsecret/internal/config"
@@ -23,7 +22,7 @@ import (
 // vault, with the readers over the configured hosts and headers.
 type target struct {
 	rd     *vread.Client
-	groups *reader.Client
+	groups *vread.Groups
 	crypt  string
 	org    []byte
 	orgHex string
@@ -46,11 +45,7 @@ func (g *global) readTarget(ctx context.Context, needVault bool) (*target, error
 	if err != nil {
 		return nil, err
 	}
-	gr, err := g.groups()
-	if err != nil {
-		return nil, err
-	}
-	t := &target{rd: rd, groups: gr, crypt: g.cfg.Crypt, orgHex: g.cfg.Org, st: g.peekState()}
+	t := &target{rd: rd, crypt: g.cfg.Crypt, orgHex: g.cfg.Org, st: g.peekState()}
 	if t.st != nil && (t.orgHex == "" || t.orgHex == t.st.Identity) && (len(t.st.Vaults) > 0 || t.orgHex != "") {
 		t.orgHex, t.own = t.st.Identity, true
 	}
@@ -73,6 +68,9 @@ func (g *global) readTarget(ctx context.Context, needVault bool) (*target, error
 	}
 	if t.crypt == "" {
 		return nil, usage("no crypt: set crypt (or -crypt) to the crypt identifier <name>_<suffix> (bsecret crypt new prints one)")
+	}
+	if t.groups, err = g.groups(); err != nil {
+		return nil, err
 	}
 	if !needVault {
 		return t, nil
@@ -323,18 +321,11 @@ func (g *global) open(ctx context.Context, t *target, st *state.State) (*opened,
 		return nil, refused("vault %s: its first token breaks the fold (%s): nothing is taken from it", vread.Short(t.vaultHex()), cv.Statuses[0])
 	}
 	rec := head.Token.Vault
-	// The group is held to the latest token of it this home verified, as
-	// the vault is.
+	// The governor is held to what this home's reader saw of it before,
+	// as the vault is.
 	hold(t.groups, held)
-	if o.group, err = vread.ReadGroup(ctx, t.groups, rec.Hall, t.org, rec.Group); err != nil {
-		var f *vread.Failure
-		if errors.As(err, &f) {
-			return nil, failure(err)
-		}
-		if errors.Is(err, reader.ErrNoChain) {
-			return nil, incomplete("the vault's group %s in hall %s: %v", reader.GroupHex(rec.Group), rec.Hall, err)
-		}
-		return nil, fmt.Errorf("the vault's group %s in hall %s: %w", reader.GroupHex(rec.Group), rec.Hall, err)
+	if o.group, err = vread.ReadGroup(ctx, t.groups, rec.Hall, rec.Origin, rec.Group); err != nil {
+		return nil, groupErr(rec, err)
 	}
 	if p := g.reportGroup(o.group); p != nil && o.problem == nil {
 		o.problem = p
@@ -349,41 +340,29 @@ func (g *global) open(ctx context.Context, t *target, st *state.State) (*opened,
 	return o, nil
 }
 
-// reportGroup prints how the hall's hosts compare on the group's chain.
+// reportGroup names the hall's hosts whose answers did not verify: the read
+// rests on what did, and is incomplete.
 func (g *global) reportGroup(gr *vread.Group) error {
 	var problem error
-	for h, err := range gr.HostErr {
-		g.say("hall host %s: NOT ASKED: %s", h, firstLine(err.Error()))
-		problem = incomplete("a host of the group's hall could not be asked")
-	}
-	for _, r := range gr.Refused {
-		if vread.Overfull(r) {
-			// Over borg's bound: what was read below it is used, what the
-			// host answered past it is not.
-			g.say("%s", vread.OverfullWords(r))
-			problem = incomplete("a host of the group's hall answered over borg's bound (%s); what it answered past the bound is not read", r.Reason)
-			continue
-		}
-		g.say("hall host %s: REFUSED group token %s (%s): %v", r.Host, termsafe.Abbrev(r.Txid), r.Reason, r.Err)
-		problem = incomplete("a host answered a group token that does not verify; it is not used")
-	}
-	for h, seqs := range gr.Lacks {
-		if len(seqs) > 0 {
-			g.say("hall host %s: DISAGREES: it does not answer seq %s of the group's chain", h, reader.JoinSeqs(seqs))
-			if problem == nil {
-				problem = incomplete("the hosts disagree about the group's chain; it is read from those that answer it")
-			}
-		}
-	}
-	if u := gr.Usable(); u < len(gr.Tokens) {
-		g.say("the group's chain folds to %s at seq %d: unusable from that token on", gr.Statuses[u], u)
-	}
-	for i, s := range gr.Statuses {
-		if s == borgrec.StatusCommitmentReuse || s == borgrec.StatusRejoinUnrotated {
-			g.say("the group's chain is INCONSISTENT at seq %d: %s", i, s)
-		}
+	for _, f := range gr.Faults() {
+		g.say("%s", vread.HallFault(f))
+		problem = incomplete("a host of the governor's hall answered what does not verify; it is not used")
 	}
 	return problem
+}
+
+// groupErr is a failed read of a vault's group in the command's exit codes:
+// a failed check (rollback) is refused; a governor the hosts and the spend
+// source could not establish is incomplete.
+func groupErr(rec *secrec.Vault, err error) error {
+	var f *vread.Failure
+	if errors.As(err, &f) {
+		return failure(err)
+	}
+	if errors.Is(err, reader.ErrUnverified) || errors.Is(err, reader.ErrNoOrg) || errors.Is(err, reader.ErrUnresolved) {
+		return incomplete("the vault's group %s in hall %s: %v", vread.GroupHex(rec.Group), rec.Hall, err)
+	}
+	return fmt.Errorf("the vault's group %s in hall %s: %w", vread.GroupHex(rec.Group), rec.Hall, err)
 }
 
 // failure puts a reader's failed check in the command's exit codes: a

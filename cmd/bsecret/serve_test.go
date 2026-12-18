@@ -225,11 +225,19 @@ func TestServeServesVerifiedValues(t *testing.T) {
 	}
 	// Wait for the removal's own refusal: on a slow runner a walk may first
 	// refuse for another reason (for example "stale" while it catches up).
+	// The refusal is checked as it was answered: a later walk on a slow
+	// runner may fail again and refuse "stale" first.
 	d.until("the removal", func() bool {
-		c, _, body := d.do("GET", "/secrets/db/password", nil)
-		return c == http.StatusConflict && strings.Contains(body, "exposed")
+		c, m, body = d.do("GET", "/secrets/db/password", nil)
+		// "exposed" in the refused list: the word is also a standing key.
+		refused, _ := m["refused"].([]any)
+		for _, r := range refused {
+			if r == "exposed" {
+				return c == http.StatusConflict
+			}
+		}
+		return false
 	})
-	c, m, body = d.do("GET", "/secrets/db/password", nil)
 	if _, has := m["value"]; has || !strings.Contains(body, "exposed") || !strings.Contains(body, "unsettled") || standingOfBody(t, m)["vault"] != "behind" {
 		t.Fatalf("refused: %d %s", c, body)
 	}
@@ -258,14 +266,17 @@ func TestServeServesVerifiedValues(t *testing.T) {
 	h.must("org", "rotate", "-same-all")
 	d = h.serve("alice", "")
 	d.until("the settled vault", func() bool { _, m, _ := d.do("GET", "/secrets/api/token", nil); return m["value"] == "tok-1" })
-	// The removed member reads nothing keyed after the rotation: each
-	// secret is named unread, and nothing is served.
+	// The removed member reads nothing keyed after the rotation: the
+	// governor denies the release before anything is opened.
 	b := h.serve("bob", "")
 	b.until("bob's refusal", func() bool {
 		c, m, _ := b.do("GET", "/secrets/api/token", nil)
-		return c == http.StatusServiceUnavailable && strings.Contains(m["error"].(string), "undecryptable")
+		e, _ := m["error"].(string)
+		return c == http.StatusForbidden && strings.Contains(e, "the governor denies its release")
 	})
-	if _, _, body := b.do("GET", "/status", nil); !strings.Contains(body, "undecryptable") || strings.Contains(body, "tok-1") {
+	// A denied name never reaches status: what was denied is said by
+	// identifier only.
+	if _, _, body := b.do("GET", "/status", nil); strings.Contains(body, "api/token") || strings.Contains(body, "tok-1") {
 		t.Fatalf("bob's status: %s", body)
 	}
 }
@@ -282,5 +293,22 @@ func TestServeRefusesWhatItCannotServe(t *testing.T) {
 	// A vault with no secret is read whole.
 	if r := h.must("alice", "serve", "-once"); !strings.Contains(r.stdout, `"ok": true`) {
 		t.Fatalf("an empty vault:\n%s", r.stdout)
+	}
+}
+
+// A member's value is a release: one its walk did not show current is
+// refused even under -refuse none, since a revoke may lie behind, unless
+// -serve-stale says otherwise.
+func TestServeAMemberRefusesStale(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.vault()
+	h.put("db/password", "hunter2")
+	h.must("alice", "get", "db/password")
+	// With no spend source, nothing is shown current.
+	delete(h.env, "BSECRET_ASSET")
+	h.want(h.run("alice", "", "serve", "-once", "-refuse", "none"), exitIncomplete, "(stale)")
+	if r := h.must("alice", "serve", "-once", "-refuse", "none", "-serve-stale"); !strings.Contains(r.stdout, `"ok": true`) {
+		t.Fatalf("-serve-stale:\n%s", r.stdout)
 	}
 }

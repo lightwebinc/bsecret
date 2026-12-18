@@ -1,22 +1,16 @@
 package vectors
 
 import (
-	"bytes"
 	"context"
 	"encoding/hex"
 	"encoding/json"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/bsv-blockchain/go-sdk/chainhash"
-	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
 	"github.com/bsv-blockchain/go-sdk/transaction"
-	"github.com/bsv-blockchain/go-sdk/wallet"
-
-	"github.com/lightwebinc/borg/borgrec"
 
 	"github.com/lightwebinc/bsecret/internal/secrec"
 )
@@ -403,115 +397,5 @@ func TestAdmitHostRules(t *testing.T) {
 		if _, err := secrec.Admit(context.Background(), b, nil, secrec.Host{Crypt: f.Crypt}); secrec.Reason(err) != "unmined" {
 			t.Errorf("%s with no headers: %v", c.Name, err)
 		}
-	}
-}
-
-// openEpochKey is a member's read of one epoch's key by borg's own rules:
-// the wrap record against the token that began the epoch, then the member's
-// own entry opened by its wallet and held to the token's commitment.
-func openEpochKey(w wallet.Interface, me, groupRecord []byte, wr *borgrec.WrapRecord) ([32]byte, error) {
-	g, err := borgrec.CheckEpochToken(groupRecord, wr)
-	if err != nil {
-		return [32]byte{}, err
-	}
-	org, err := ec.PublicKeyFromBytes(wr.Org)
-	if err != nil {
-		return [32]byte{}, err
-	}
-	for i, r := range wr.Recipients() {
-		if bytes.Equal(r, me) {
-			return borgrec.Unwrap(context.Background(), w, wr.Entries[i], org, wr.EpochID, uint32(wr.Epoch), g.Commitment) //nolint:gosec // an epoch is at most 2^32 - 1
-		}
-	}
-	return [32]byte{}, fmt.Errorf("%w: no entry for this member", borgrec.ErrUnwrap)
-}
-
-// TestGroupEpochsAreBorgs holds the scenario's group to borg's own golden
-// vectors: the epochs the record vectors are keyed under are the ones the
-// fold of borg's example group gives, and each key is the one a member's
-// wallet opens from borg's wraps.
-func TestGroupEpochsAreBorgs(t *testing.T) {
-	fx := func(name string) []byte {
-		b, err := os.ReadFile(filepath.Join("../borgread/testdata", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		raw, err := hex.DecodeString(strings.TrimSpace(string(b)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return raw
-	}
-	var links []borgrec.Link
-	for i, name := range []string{"group-create.hex", "group-add.hex", "group-remove.hex", "group-rotate.hex"} {
-		rec := fx(name)
-		g, err := borgrec.DecodeGroup(rec)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if i > 0 {
-			links[i-1].Txid = g.Prev
-		}
-		if g.Hall != Hall || !bytes.Equal(g.Org, Org.Pub()) || g.Group != GroupID {
-			t.Errorf("%s is not the scenario's group", name)
-		}
-		links = append(links, borgrec.Link{Record: rec, Height: []uint32{1000, 1004, 1010, 1030}[i]})
-	}
-	v, err := borgrec.FoldGroup(links)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(v.Epochs) != len(GroupEpochs) {
-		t.Fatalf("%d epochs, the scenario has %d", len(v.Epochs), len(GroupEpochs))
-	}
-	var events []secrec.EpochEvent
-	for i, e := range v.Epochs {
-		g := GroupEpochs[i]
-		if e.Epoch != g.Epoch || e.ID != g.EpochID || e.Commitment != g.Commitment || e.Height != g.Height || e.Removed != g.Removed {
-			t.Errorf("epoch %d: borg gives %+v", i, e)
-		}
-		if secrec.Commitment(g.Key) != e.Commitment || secrec.SymmetricKey(g.Key) != g.Symmetric {
-			t.Errorf("epoch %d: the scenario's key is not the committed one", i)
-		}
-		events = append(events, secrec.EpochEvent{Epoch: e.Epoch, EpochID: e.ID, Height: e.Height, Removed: e.Removed})
-	}
-	// Every token and record of the scenario names an epoch borg's chain
-	// began, and the audit runs on borg's epochs.
-	s, err := Build()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var mined []secrec.Mined
-	for i, tok := range s.Vaults {
-		if err := secrec.CheckGroupEpoch(events, tok.Epoch, tok.EpochID); err != nil {
-			t.Errorf("vault seq %d names an epoch borg's chain did not begin", i)
-		}
-		mined = append(mined, secrec.Mined{Vault: tok, Txid: s.VaultTxids[i], Height: s.Heights[i]})
-	}
-	for k, ver := range s.Versions {
-		if err := secrec.CheckGroupEpoch(events, ver.Rec.Epoch, ver.Rec.EpochID); err != nil {
-			t.Errorf("%s names an epoch borg's chain did not begin", k)
-		}
-	}
-	if r := secrec.Audit(mined, events); !r.OK {
-		t.Errorf("the audit on borg's epochs fails: %+v", r.Findings)
-	}
-	// A member opens epoch 1's key from borg's wrap and reads a version
-	// keyed under it; the removed member's wallet opens nothing.
-	w, err := borgrec.DecodeWrap(fx("wrap-remove.hex"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	k, err := openEpochKey(Alice.Wallet(), Alice.Pub(), links[2].Record, w)
-	if err != nil || k != GroupEpochs[1].Key {
-		t.Fatalf("alice does not open epoch 1's key: %v", err)
-	}
-	ver := s.Versions["db/password@2"]
-	p, err := secrec.ReadAsMember(ver.Rec, ver.Cipher, secrec.SymmetricKey(k))
-	if err != nil || p.Name != "db/password" {
-		t.Errorf("alice does not read a version keyed under epoch 1: %v", err)
-	}
-	if _, err := openEpochKey(Bob.Wallet(), Bob.Pub(), links[2].Record, w); borgrec.Reason(err) != "undecryptable" {
-		t.Errorf("bob, removed, opens epoch 1's wrap: %v", err)
 	}
 }

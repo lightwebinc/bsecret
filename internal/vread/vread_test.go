@@ -16,15 +16,13 @@ import (
 	"github.com/lightwebinc/bcommon/hostset"
 	"github.com/lightwebinc/bcommon/lookup"
 
-	"github.com/lightwebinc/borg/reader"
-
 	"github.com/lightwebinc/bsecret/internal/limits"
 	"github.com/lightwebinc/bsecret/internal/secrec"
 )
 
 func TestStanding(t *testing.T) {
 	id := func(s string) [32]byte { return sha256.Sum256([]byte(s)) }
-	g := &Group{GroupView: &reader.GroupView{}, Epochs: []secrec.EpochEvent{{Epoch: 0, EpochID: id("e0"), Height: 10}, {Epoch: 1, EpochID: id("e1"), Height: 20, Removed: true}}}
+	g := &Group{Epochs: []secrec.EpochEvent{{Epoch: 0, EpochID: id("e0"), Height: 10}, {Epoch: 1, EpochID: id("e1"), Height: 20, Removed: true}}}
 	for _, c := range []struct {
 		v                      secrec.Vault
 		settled, behind, ahead bool

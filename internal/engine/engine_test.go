@@ -31,7 +31,8 @@ func testOwner(t *testing.T) []byte {
 func testWriter(t *testing.T) *Writer {
 	t.Helper()
 	first := &secrec.Vault{Crypt: "example_crypt_hmqzvtkwrx", Org: testOwner(t), Vault: h32("vault"), Name: "ops", Hall: "example_hall_vkqzmtrwxp",
-		EpochID: h32("epoch 0"), Labels: []string{"confidential", "internal"}, Root: secrec.SetRoot(nil), Created: 1}
+		EpochID: h32("epoch 0"), Labels: []string{"confidential", "internal"}, Root: secrec.SetRoot(nil), Created: 1,
+		Origin: [secrec.OriginLen]byte{1}}
 	if _, err := first.Encode(); err != nil {
 		t.Fatal(err)
 	}

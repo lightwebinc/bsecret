@@ -11,7 +11,7 @@ import { tokenBEEF } from './admit.js'
 import { MemoryJournal } from './journal.js'
 import { secretModule } from './module.js'
 import { parseQuery } from './query.js'
-import { KeyChain, KeyVault, LookupService, encodeVault, reasonOf } from './secrec.js'
+import { KeyChain, KeyVault, LookupService, decodeVault, encodeVault, reasonOf } from './secrec.js'
 import { answer, config, crypt, setup, submit, topic, type Rig } from './testhost.js'
 import { Chain, OwnerSim, cHex, carrier, epochOf, sweep, token, type Version } from './testmint.js'
 import { FakeHost, MemoryStorage } from './testutil.js'
@@ -267,4 +267,13 @@ test('an admission that meets a restore in flight waits for it, and is decided a
   assert.equal(ls.outpointRow(op)!.winner, cHex(all[0]!.tx))
   assert.deepEqual([ls.outpointRow(op)!.others.length, ls.outpointRow(op)!.more], [8, 3])
   assert.deepEqual([ls.tokenStatus(t0.tx.id('hex')), ls.tokenStatus(t1.tx.id('hex'))], ['consistent', 'consistent'])
+})
+
+test('a vault naming the zero origin names no governor: refused as range', async () => {
+  const chain = new Chain(92100)
+  const owner = new OwnerSim(crypt, 'zero origin', chain, { chains: 1 })
+  const vault = owner.vault('zero', hall, group, epochOf('zero', 0))
+  const t0 = await vault.token({ create: [await vault.version('a', 'one')] })
+  assert.doesNotThrow(() => decodeVault(encodeVault(t0.rec)))
+  assert.throws(() => decodeVault(encodeVault({ ...t0.rec, origin: new Uint8Array(36) })), (e) => reasonOf(e) === 'range')
 })

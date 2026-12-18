@@ -2,181 +2,270 @@ package testhost
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
-	"net/http/httptest"
 	"testing"
 
 	ec "github.com/bsv-blockchain/go-sdk/primitives/ec"
-	"github.com/bsv-blockchain/go-sdk/transaction"
 	"github.com/bsv-blockchain/go-sdk/wallet"
-	"github.com/lightwebinc/bcommon/nodeapi"
 
 	"github.com/lightwebinc/borg/borgrec"
+	"github.com/lightwebinc/borg/enforce"
 	"github.com/lightwebinc/borg/reader"
 
 	"github.com/lightwebinc/bsecret/internal/vread"
 )
 
-// The stand-in organization makes what borg's own reader accepts: a group
-// chain it verifies and folds, and wraps a member opens by borg's checks.
+type member struct {
+	k *ec.PrivateKey
+	w wallet.Interface
+}
+
+func newMember(t *testing.T, b *Borg, name string) member {
+	t.Helper()
+	k, err := ec.NewPrivateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := wallet.NewCompletedProtoWallet(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Member(name, k)
+	return member{k, w}
+}
+
+func (m member) pub() []byte { return m.k.PubKey().Compressed() }
+
+func groups(b *Borg) *vread.Groups {
+	return &vread.Groups{Bases: b.URLs(), Spends: b.Spends(), Headers: b.Headers()}
+}
+
+// The stand-in governor makes what borg's own reader accepts, over HTTP
+// through hostclient: a group line it verifies, epochs dated, wraps a
+// member opens by borg's checks, and a release the governor's strict
+// enforce allows only to a member the policy binds.
 func TestBorgStandInSatisfiesBorgsReader(t *testing.T) {
-	chain := NewChain(700)
-	cs := httptest.NewServer(chain)
-	defer cs.Close()
-	a, b := NewHost(chain), NewHost(chain)
-	as, bs := httptest.NewServer(a), httptest.NewServer(b)
-	defer as.Close()
-	defer bs.Close()
-	org, err := NewBorg(t.TempDir(), cs.URL, a, b)
-	if err != nil {
-		t.Fatal(err)
-	}
-	alice, _ := ec.NewPrivateKey()
-	bob, _ := ec.NewPrivateKey()
-	gid, err := org.CreateGroup("engineering", alice.PubKey().Compressed(), bob.PubKey().Compressed())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := org.Remove(gid, bob.PubKey().Compressed()); err != nil {
-		t.Fatal(err)
-	}
 	ctx := context.Background()
-	rd := &reader.Client{Hosts: []string{as.URL, bs.URL}, Headers: chain}
-	gv, err := rd.Group(ctx, org.Hall, org.Key(), gid)
+	b := NewBorg("standin")
+	defer b.Close()
+	alice, bob := newMember(t, b, "alice"), newMember(t, b, "bob")
+	gid, err := b.CreateGroup("engineering", alice.pub(), bob.pub())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(gv.Tokens) != 2 || gv.Epoch() != 1 || !gv.Agree() || len(gv.Members) != 2 || len(gv.Begins) != 2 {
-		t.Fatalf("group view: %d tokens, epoch %d, %d members, %d epochs", len(gv.Tokens), gv.Epoch(), len(gv.Members), len(gv.Begins))
-	}
-	open := func(k *ec.PrivateKey, epoch uint32) reader.Opened {
-		w, err := wallet.NewCompletedProtoWallet(k)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return rd.Open(ctx, w, k.PubKey().Compressed(), gv, epoch)
-	}
-	for e := uint32(0); e < 2; e++ {
-		if op := open(alice, e); op.Label != "" || borgrec.Commitment(op.Key) != op.Commitment {
-			t.Fatalf("alice epoch %d: %s %v", e, op.Label, op.Err)
-		}
-	}
-	if op := open(bob, 0); op.Label != "" {
-		t.Fatalf("bob epoch 0: %s %v", op.Label, op.Err)
-	}
-	if op := open(bob, 1); op.Label == "" {
-		t.Fatal("bob opened the epoch that began with his removal")
-	}
-	// The organization's signer key is a member, and opens both.
-	orgKey, err := identityKey(org.Home)
+	id, err := vread.ParseGroup(gid)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sk, err := borgrec.SignerPrivate(orgKey)
+	gs := groups(b)
+	g, err := vread.ReadGroup(ctx, gs, b.Hall, b.Origin(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if op := open(sk, 1); op.Label != "" {
-		t.Fatalf("the signer key: %s %v", op.Label, op.Err)
+	if len(g.Epochs) != 1 || len(g.Members) != 2 || g.Name != "engineering" || g.Epochs[0].Height == 0 {
+		t.Fatalf("group: %d epochs %+v, %d members, name %q", len(g.Epochs), g.Epochs, len(g.Members), g.Name)
 	}
-}
-
-// memFloor is a reader's Floor in memory that can forget a chain.
-type memFloor struct {
-	seq    map[string]uint64
-	txid   map[string]string
-	forgot int
-}
-
-func (m *memFloor) Seen(hall, org, chain string) (uint64, string, bool) {
-	s, ok := m.seq[hall+org+chain]
-	return s, m.txid[hall+org+chain], ok
-}
-
-func (m *memFloor) See(hall, org, chain string, seq uint64, txid string) {
-	m.seq[hall+org+chain], m.txid[hall+org+chain] = seq, txid
-}
-
-func (m *memFloor) Forget(hall, org, chain string) {
-	delete(m.seq, hall+org+chain)
-	delete(m.txid, hall+org+chain)
-	m.forgot++
-}
-
-// proofs is a chain source that answers every proof the same way.
-type proofs struct{ err error }
-
-func (p proofs) MerkleProof(context.Context, string) (*transaction.MerklePath, error) {
-	return nil, p.err
-}
-
-// The group is held to the latest token a reader verified of it: a hall
-// that answers the group without its latest token is refused (rollback),
-// whatever a failing chain source says, and only the source's word that
-// the remembered token is not mined makes the floor forget it.
-func TestReadGroupHoldsTheFloor(t *testing.T) {
-	chain := NewChain(700)
-	cs := httptest.NewServer(chain)
-	defer cs.Close()
-	a, b := NewHost(chain), NewHost(chain)
-	as, bs := httptest.NewServer(a), httptest.NewServer(b)
-	defer as.Close()
-	defer bs.Close()
-	org, err := NewBorg(t.TempDir(), cs.URL, a, b)
+	if err := vread.GroupFresh(ctx, gs, g); err != nil {
+		t.Fatalf("fresh: %v", err)
+	}
+	v, err := vread.Release(ctx, gs, b.Hall, b.Origin(), bob.w, bob.pub(), "db/password")
+	if err != nil || !v.Allow {
+		t.Fatalf("bob, a member, is not released to: %+v %v", v, err)
+	}
+	if rc, err := borgrec.VerifyReceipt(v.Record, v.Signature); err != nil || !rc.Allow || rc.Permission != "bsecret/release/db/password" {
+		t.Fatalf("receipt: %+v %v", rc, err)
+	}
+	k0, err := vread.OpenEpoch(ctx, bob.w, bob.pub(), g, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	alice, _ := ec.NewPrivateKey()
-	bob, _ := ec.NewPrivateKey()
-	gid, err := org.CreateGroup("engineering", alice.PubKey().Compressed(), bob.PubKey().Compressed())
+
+	if err := b.Remove(gid, bob.pub()); err != nil {
+		t.Fatal(err)
+	}
+	if vread.GroupFresh(ctx, gs, g) == nil {
+		t.Fatal("a group read before the removal is still fresh")
+	}
+	g, err = vread.ReadGroup(ctx, gs, b.Hall, b.Origin(), id)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := org.Remove(gid, bob.PubKey().Compressed()); err != nil {
+	if len(g.Epochs) != 2 || !g.Epochs[1].Removed || len(g.Members) != 1 || g.Epochs[1].Height <= g.Epochs[0].Height {
+		t.Fatalf("after the removal: epochs %+v, %d members", g.Epochs, len(g.Members))
+	}
+	if eps := g.EpochsOf(bob.pub()); len(eps) != 1 || eps[0] != 0 {
+		t.Fatalf("bob's epochs %v", eps)
+	}
+	k1, err := vread.OpenEpoch(ctx, alice.w, alice.pub(), g, 1)
+	if err != nil || k1 == k0 {
+		t.Fatalf("alice opens epoch 1: %v", err)
+	}
+	if _, err := vread.OpenEpoch(ctx, bob.w, bob.pub(), g, 1); err == nil || errors.Is(err, vread.ErrNoWrap) {
+		t.Fatalf("bob, removed, opens epoch 1 or is told the hosts failed: %v", err)
+	}
+	if v, err := vread.Release(ctx, gs, b.Hall, b.Origin(), bob.w, bob.pub(), "db/password"); err != nil || v.Allow || v.Reason != enforce.ReasonNotHeld {
+		t.Fatalf("bob, removed, is released to: %+v %v", v, err)
+	}
+	if missing, err := vread.WrapsMissing(ctx, g, 1); err != nil || len(missing) != 0 {
+		t.Fatalf("missing %x %v", missing, err)
+	}
+	if v, err := vread.Release(ctx, gs, b.Hall, b.Origin(), alice.w, alice.pub(), "db/password"); err != nil || !v.Allow {
+		t.Fatalf("alice: %+v %v", v, err)
+	}
+	if err := b.Unbind(gid); err != nil {
 		t.Fatal(err)
 	}
-	id, err := reader.ParseGroup(gid)
-	if err != nil {
-		t.Fatal(err)
+	if v, err := vread.Release(ctx, gs, b.Hall, b.Origin(), alice.w, alice.pub(), "db/password"); err != nil || v.Allow {
+		t.Fatalf("alice, unbound, is released to: %+v %v", v, err)
 	}
+}
+
+// A member whose wrap no host answers is told the hosts failed (ErrNoWrap),
+// never that the record is wrong.
+func TestBorgWithheldWrapIsNoWrap(t *testing.T) {
 	ctx := context.Background()
-	fl := &memFloor{seq: map[string]uint64{}, txid: map[string]string{}}
-	rd := &reader.Client{Hosts: []string{as.URL, bs.URL}, Headers: chain, Floor: fl}
-	g, err := vread.ReadGroup(ctx, rd, org.Hall, org.Key(), id)
-	if err != nil || g.Current().Epoch != 1 {
-		t.Fatalf("the group: %v", err)
+	b := NewBorg("withheld")
+	defer b.Close()
+	alice := newMember(t, b, "alice")
+	gid, err := b.CreateGroup("engineering", alice.pub())
+	if err != nil {
+		t.Fatal(err)
 	}
-	removal := org.LatestToken(gid)
-	if s, txid, ok := fl.Seen(org.Hall, hex.EncodeToString(org.Key()), gid); !ok || s != 1 || txid != removal {
-		t.Fatalf("the floor after the read: seq %d %s %v", s, txid, ok)
+	id, _ := vread.ParseGroup(gid)
+	for _, c := range b.WrapCarriers() {
+		b.W.HideCarrier(c)
 	}
-	a.ForgetHall(removal)
-	b.ForgetHall(removal)
-	rolled := func(what string) {
-		t.Helper()
-		_, err := vread.ReadGroup(ctx, rd, org.Hall, org.Key(), id)
-		var f *vread.Failure
-		if !errors.As(err, &f) || f.Label != vread.LabelRollback {
-			t.Fatalf("%s: %v, want rollback", what, err)
-		}
-		if fl.forgot != 0 {
-			t.Fatalf("%s: the floor was forgotten", what)
-		}
+	b.Sync()
+	g, err := vread.ReadGroup(ctx, groups(b), b.Hall, b.Origin(), id)
+	if err != nil {
+		t.Fatal(err)
 	}
-	rolled("no chain source")
-	rd.Source = proofs{err: errors.New("down")}
-	rolled("a chain source that fails")
-	rd.Source = proofs{}
-	rolled("a chain source that holds the token mined")
-	// A reorganization displaced the removal: the node says it is not
-	// mined, the floor forgets it, and the group is read as it now stands.
-	rd.Source = proofs{err: nodeapi.ErrNotMined}
-	g, err = vread.ReadGroup(ctx, rd, org.Hall, org.Key(), id)
-	if err != nil || g.Current().Epoch != 0 || fl.forgot != 1 {
-		t.Fatalf("after a reorganization: %v, forgot %d", err, fl.forgot)
+	if _, err := vread.OpenEpoch(ctx, alice.w, alice.pub(), g, 0); !errors.Is(err, vread.ErrNoWrap) {
+		t.Fatalf("got %v", err)
 	}
-	if s, _, ok := fl.Seen(org.Hall, hex.EncodeToString(org.Key()), gid); !ok || s != 0 {
-		t.Fatalf("the floor after the reorganization: seq %d %v", s, ok)
+}
+
+// Hosts that withhold the step that removed a member are refused, never
+// read as the older state in which that member still is one: the spend
+// source names the step, so the walk does not verify without it, and the
+// reader's memory holds what it saw.
+func TestBorgWithheldStepRefused(t *testing.T) {
+	ctx := context.Background()
+	b := NewBorg("rollback")
+	defer b.Close()
+	alice, bob := newMember(t, b, "alice"), newMember(t, b, "bob")
+	gid, err := b.CreateGroup("engineering", alice.pub(), bob.pub())
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, _ := vread.ParseGroup(gid)
+	mem := reader.NewMemMemory()
+	gs := groups(b)
+	gs.Remember(mem)
+	if _, err := vread.ReadGroup(ctx, gs, b.Hall, b.Origin(), id); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Remove(gid, bob.pub()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := vread.ReadGroup(ctx, gs, b.Hall, b.Origin(), id); err != nil {
+		t.Fatal(err)
+	}
+	// A fresh reader on the same memory, against hosts that withhold the
+	// step that removed bob: refused, never read as the older state.
+	b.W.Withhold(b.O.Tip())
+	b.Sync()
+	gs2 := groups(b)
+	gs2.Remember(mem)
+	_, err = vread.ReadGroup(ctx, gs2, b.Hall, b.Origin(), id)
+	var f *vread.Failure
+	if err == nil {
+		t.Fatal("an older state of the group was read")
+	}
+	if !errors.Is(err, reader.ErrUnverified) && (!errors.As(err, &f) || f.Label != vread.LabelRollback) {
+		t.Fatalf("not a rollback: %v", err)
+	}
+}
+
+// Adding a member begins an epoch whose key is wrapped to it, and the
+// governor's chain stays live.
+func TestBorgAddBeginsAnEpoch(t *testing.T) {
+	ctx := context.Background()
+	b := NewBorg("add")
+	defer b.Close()
+	alice, carol := newMember(t, b, "alice"), newMember(t, b, "carol")
+	gid, err := b.CreateGroup("engineering", alice.pub())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Add(gid, carol.pub()); err != nil {
+		t.Fatal(err)
+	}
+	id, _ := vread.ParseGroup(gid)
+	g, err := vread.ReadGroup(ctx, groups(b), b.Hall, b.Origin(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.Org.Status != borgrec.StatusLive || g.Current().Epoch != 1 || len(g.Members) != 2 {
+		t.Fatalf("status %s epoch %d members %d", g.Org.Status, g.Current().Epoch, len(g.Members))
+	}
+	if _, err := vread.OpenEpoch(ctx, carol.w, carol.pub(), g, 1); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := vread.Release(ctx, groups(b), b.Hall, b.Origin(), carol.w, carol.pub(), "x"); err != nil || !v.Allow {
+		t.Fatalf("carol: %+v %v", v, err)
+	}
+}
+
+// A release is held per name: a key bound to db/password alone is denied
+// db/other. Strict enforce denies while the governor's next state is
+// pending, though the binding still stands in the last state read: only
+// strict refuses there.
+func TestBorgReleaseIsPerNameAndStrict(t *testing.T) {
+	ctx := context.Background()
+	b := NewBorg("strict")
+	defer b.Close()
+	alice, bob := newMember(t, b, "alice"), newMember(t, b, "bob")
+	gid, err := b.CreateGroup("ops", alice.pub(), bob.pub())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Unbind(gid); err != nil {
+		t.Fatal(err)
+	}
+	b.ReleaseOnly("db-reader", alice.pub(), "db/password")
+	gs := groups(b)
+	release := func(name string) (bool, error) {
+		v, err := vread.Release(ctx, gs, b.Hall, b.Origin(), alice.w, alice.pub(), name)
+		return v.Allow, err
+	}
+	if ok, err := release("db/password"); err != nil || !ok {
+		t.Fatalf("db/password: %v %v", ok, err)
+	}
+	if ok, err := release("db/other"); err != nil || ok {
+		t.Fatalf("db/other is released: %v %v", ok, err)
+	}
+	b.PendingTip()
+	if ok, _ := release("db/password"); ok {
+		t.Fatal("released while the governor's next state is pending")
+	}
+}
+
+// A release is denied once the governor's chain has halted (borg's
+// enforce denies a halted chain strict or not).
+func TestBorgReleaseDeniedAfterHalt(t *testing.T) {
+	ctx := context.Background()
+	b2 := NewBorg("halted")
+	defer b2.Close()
+	carol := newMember(t, b2, "carol")
+	if _, err := b2.CreateGroup("ops", carol.pub()); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := vread.Release(ctx, groups(b2), b2.Hall, b2.Origin(), carol.w, carol.pub(), "x"); err != nil || !v.Allow {
+		t.Fatalf("carol before the halt: %+v %v", v, err)
+	}
+	b2.Halt()
+	if v, _ := vread.Release(ctx, groups(b2), b2.Hall, b2.Origin(), carol.w, carol.pub(), "x"); v.Allow {
+		t.Fatal("released after the governor halted")
 	}
 }

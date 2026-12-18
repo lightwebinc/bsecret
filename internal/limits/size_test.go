@@ -233,8 +233,8 @@ func TestSizes(t *testing.T) {
 		{778, 2252, 2}, {778, 3428, 4}, {778, 6759, 6},
 		{1802, 4451, 4}, {4874, 7523, 7}, {16650, 19300, 18},
 		{504, 3154, 3},
-		{437, 2913, 3}, {1165, 3641, 4}, {1997, 4473, 4}, {6990, 9468, 9}, {15824, 18300, 17},
-		{1997, 6033, 6}, {6990, 16022, 15},
+		{476, 2992, 3}, {1204, 3722, 4}, {2036, 4553, 5}, {7029, 9546, 9}, {15863, 18380, 17},
+		{2036, 6113, 6}, {7029, 16099, 15},
 	}
 	var lines []string
 	row := func(what string, rec, beef int) {
@@ -292,7 +292,7 @@ func TestSizes(t *testing.T) {
 	all := vaultRecord(t, 2, 64, 64, 64)
 	bigToken := tokenBEEF(t, all, all)
 	lines = append(lines, fmt.Sprintf("%-58s BEEF %6d  packets %2d", "vault token: 64/64/64, after a token of 64/64/64", bigToken, packets(bigToken)))
-	if big != 50862 || bigInline != 66732 || bigToken != 33687 {
+	if big != 50862 || bigInline != 66732 || bigToken != 33766 {
 		t.Errorf("the largest objects are %d, %d and %d bytes, not what docs/limits.md prints", big, bigInline, bigToken)
 	}
 	for _, l := range lines {

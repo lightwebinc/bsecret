@@ -47,6 +47,8 @@ const orgWallet = new CompletedProtoWallet(orgKey)
 
 const Crypt = 'example_crypt_hmqzvtkwrx'
 const Hall = 'example_hall_vkqzmtrwxp'
+/** The governor origin of the vectors' vault: a test outpoint. */
+const Origin = new Uint8Array([...new Uint8Array(32).fill(0xb5), 0, 0, 0, 0])
 const t0 = 1798761600
 const group = sha('bsecret/ts-vector/group').subarray(0, 16)
 
@@ -224,7 +226,7 @@ export async function generate(): Promise<string> {
     return tx
   }
   const current = (v: Version, epoch: number, seq: number): Current => ({ id: v.secret.id, version: v.secret.version, contentId: v.cid, epoch, seq })
-  const base = { crypt: Crypt, org, vault, name: 'Coffre écrit en TypeScript', hall: Hall, group, labels: DefaultLabels, anchor: 0 }
+  const base = { crypt: Crypt, org, vault, name: 'Coffre écrit en TypeScript', hall: Hall, origin: Origin, group, labels: DefaultLabels, anchor: 0 }
 
   // seq 0 creates two secrets under epoch 0.
   const v0: Vault = {

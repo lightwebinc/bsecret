@@ -28,8 +28,8 @@ func (h *harness) serveWallet(name string) string {
 
 // The organization's key in a wallet of its own: a home that holds no key
 // creates a vault, writes, rotates after a removal (the new epoch's key
-// opened through the wallet, as the releaser of borg's wrap to the signer
-// key) and reads as the owner, every signature and decryption asked of the
+// opened through the wallet, from borg's wrap to the owner's own key, a
+// member of the group) and reads as the owner, every signature and decryption asked of the
 // wallet over the wire.
 func TestTheOrganizationKeyInAWalletOfItsOwn(t *testing.T) {
 	t.Parallel()
@@ -38,7 +38,7 @@ func TestTheOrganizationKeyInAWalletOfItsOwn(t *testing.T) {
 	for _, m := range []string{"alice", "bob", "carol"} {
 		h.identity(m, false)
 	}
-	gid, err := h.borg.CreateGroup("engineering", h.keys["alice"], h.keys["bob"], h.keys["carol"])
+	gid, err := h.borg.CreateGroup("engineering", h.keys["org"], h.keys["alice"], h.keys["bob"], h.keys["carol"])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +78,7 @@ func TestTheOrganizationKeyInAWalletOfItsOwn(t *testing.T) {
 	if r := h.must("carol", "get", "db/password"); r.stdout != "correct horse" {
 		t.Fatalf("carol after the rotation: %q\n%s", r.stdout, r.stderr)
 	}
-	h.want(h.run("bob", "", "get", "db/password"), exitRefused, "undecryptable")
+	h.want(h.run("bob", "", "get", "db/password"), exitRefused, "DENIES the release")
 
 	// The home is held to the identity it was made around.
 	h.want(h.run("hsm", "", "-wallet", h.serveWallet("alice"), "doctor"), exitOK, "it is not this home's wallet")
@@ -87,7 +87,7 @@ func TestTheOrganizationKeyInAWalletOfItsOwn(t *testing.T) {
 	h.want(h.run("hsm", "x", "put", "db/password"), exitUsage, "keeps its key in a wallet of its own")
 	// A wallet that is not on this machine, and a key copied in, are refused.
 	h.want(h.run("hsm", "", "-wallet", "wire:http://192.0.2.1:3321", "doctor"), exitUsage, "must be loopback")
-	h.want(h.run("other", "", "-wallet", w, "init", "-borg", h.borg.Home), exitUsage, "a home's key is in one place")
+	h.want(h.run("other", "", "-wallet", w, "init", "-borg", filepath.Join(h.dir, "org")), exitUsage, "a home's key is in one place")
 	h.want(h.run("org", "", "-wallet", w, "init"), exitUsage, "holds an embedded key")
 	// payee settle takes into an embedded wallet (a priced question is paid
 	// by the wallet: TestPricedQuestionPaidByTheHomesOwnWallet).

@@ -55,7 +55,8 @@ this version chooses) or **the contract's** (a record bound).
 | Group a vault is keyed to | one, for good | one (the record) | Different readers for different secrets is different vaults on different groups | Same |
 | Members who read a vault | the group's | borg's: 1024 a group | A record does not grow with the group: see the next row. What grows with the members is borg's work at each removal, one wrap of the new epoch's key a remaining member | borg's own limits |
 | Wraps in a secret's record | two: the owner's own, and one under the epoch's key | two (the record) | Each is 80 bytes. The epoch's key reaches the members through borg's wraps, not through the record, so a version costs the same for 3 readers or 1000 | Same |
-| The organization's signer key | a member of every group a vault is keyed to (`borg org signer`, once) | fixed | It is how the owner's tooling opens each epoch's key. Without it `vault create` refuses | Same |
+| The owner's key in the group | a member of every group a vault is keyed to | fixed | It is how the owner's tooling opens each epoch's key (borg version 2 has no organization signer key). Without it `vault create` refuses | Same |
+| Release receipts a home keeps | the last 1024 | 1024 | The oldest go first, so a server that releases on every refresh does not grow its home without end | Same |
 | Epochs a vault can be behind | any number: its next token acknowledges the group's latest | none | Everything keyed under any earlier epoch is then stale, and is re-keyed under the latest. A group that begins another epoch while a vault is re-keying makes `rotate` stop and ask for the choices again | Same |
 | Crypts an owner publishes in | as needed | none | A vault lives in one crypt; a sweep is published in every crypt that holds a version it retracts | Same |
 | Name of a crypt | `<name>_<suffix>` | 39 bytes: a name of at most 28 and a suffix of exactly 10 random letters | A crypt is a topic, `tm_bsecret_<crypt>`, of at most 50 bytes | Plane: one topic the hosts subscribe to |
@@ -309,13 +310,13 @@ headers).
 | Secret, 4096-byte value inline, tree of 32 | 4874 | 7523 | 7 |
 | Secret, 16000-byte value inline, tree of 32 | 16650 | 19300 | 18 |
 | Secret, 1 MiB value not carried, tree of 32 | 504 | 3154 | 3 |
-| Vault token, 1 updated | 437 | 2913 | 3 |
-| Vault token, 8 updated | 1165 | 3641 | 4 |
-| Vault token, 16 updated | 1997 | 4473 | 4 |
-| Vault token, 64 updated | 6990 | 9468 | 9 |
-| Vault token, 64 created, 64 updated, 64 retired | 15824 | 18300 | 17 |
-| Vault token, 16 updated, after a token of 16 updated | 1997 | 6033 | 6 |
-| Vault token, 64 updated, after a token of 64 updated | 6990 | 16022 | 15 |
+| Vault token, 1 updated | 476 | 2992 | 3 |
+| Vault token, 8 updated | 1204 | 3722 | 4 |
+| Vault token, 16 updated | 2036 | 4553 | 5 |
+| Vault token, 64 updated | 7029 | 9546 | 9 |
+| Vault token, 64 created, 64 updated, 64 retired | 15863 | 18380 | 17 |
+| Vault token, 16 updated, after a token of 16 updated | 2036 | 6113 | 6 |
+| Vault token, 64 updated, after a token of 64 updated | 7029 | 16099 | 15 |
 
 A secret's record is about 500 bytes plus its ciphertext; a payload is
 padded to a multiple of 256 bytes, so a short credential is a 272-byte
@@ -325,7 +326,7 @@ segment. A carrier's BEEF carries its whole funding tree, about 49 bytes an
 output: on a tree of 1000 outputs a 32-byte secret is 50862 bytes (46
 packets) and a 16000-byte one 66732 (60 packets), and a host stores that
 BEEF. The largest token, 64 created, 64 updated and 64 retired after
-another such, is 33687 bytes (30 packets). A token's BEEF carries its
+another such, is 33766 bytes (30 packets). A token's BEEF carries its
 parent, which is the token before it: a run of large tokens costs each one
 twice. Each entry of a change list adds 104 bytes to a token.
 

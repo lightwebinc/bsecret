@@ -9,7 +9,7 @@ import (
 
 	"github.com/lightwebinc/bcommon/nodeapi"
 
-	"github.com/lightwebinc/borg/reader"
+	"github.com/lightwebinc/borg/hostclient"
 
 	"github.com/lightwebinc/bsecret/internal/config"
 	"github.com/lightwebinc/bsecret/internal/engine"
@@ -153,10 +153,12 @@ func cmdDoctor(ctx context.Context, g *global, args []string) error {
 
 // pingHall asks a hall's host a question it must refuse.
 func pingHall(ctx context.Context, g *global, base string) string {
-	c := &reader.Client{Timeout: g.cfg.Timeout, HTTP: httpClient}
-	_, err := c.Ask(ctx, base, reader.Query{})
+	ctx, cancel := context.WithTimeout(ctx, g.cfg.Timeout)
+	defer cancel()
+	c := &hostclient.Client{Base: base}
+	_, err := c.Ask(ctx, hostclient.Question{})
 	switch {
-	case err == nil || errors.Is(err, reader.ErrHost):
+	case err == nil || errors.Is(err, hostclient.ErrHost):
 		return "answering"
 	case strings.Contains(err.Error(), "status 5"):
 		return "answering with an ERROR (" + firstLine(err.Error()) + ")"

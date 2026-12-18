@@ -134,6 +134,9 @@ const (
 	MaxHall = 42
 	// GroupIDLen is the length of a group identifier.
 	GroupIDLen = 16
+	// OriginLen is the length of a borg organization's origin: the
+	// outpoint (txid and output index) its chain began at.
+	OriginLen = 36
 	// MaxName bounds a vault's display name, in bytes.
 	MaxName = 64
 	// MaxSecretName bounds a secret's name, in bytes.

@@ -69,6 +69,7 @@ services and no defaults.
 | `network` | `main` | `main`, `test` or `regtest`: the fund address prefix and the header source's proof-of-work floor |
 | `object_bound` | `1048576` | the plane's object bound in bytes, at most 8388608; a carrier or token whose BEEF is larger is not published |
 | `org` | none | the owner a reader reads: the organization's identity key |
+| `origin` | none | the governor of a new vault: the origin of the borg organization, in `hall`, whose group keys it (72 hex digits); a vault names its own afterwards |
 | `originator` | `bsecret` | the BRC-100 originator presented to the wallet |
 | `paid_host` | none | the base URL of `ls_bsecret` on the host the priced questions are asked of (`audit`, `history`, `terms`): the host's terms route (spec section 10.3). An origin, with no path |
 | `quorum` | `all` | how many of `hosts` must hold a carrier for it to count as published: `all`, `majority`, `one`, or a number up to the host count. In mode `unicast` they are the hosts that took it; in mode `plane`, the hosts that answer it by lookup once the facade took it. A token or a sweep always needs every host |

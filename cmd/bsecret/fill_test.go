@@ -92,7 +92,7 @@ func TestFillTakesAPrunedChainTreeFromTheOwnerHome(t *testing.T) {
 	h := newHarness(t)
 	h.vault()
 	h.put("db/password", "one")
-	h.identity("org2", true, "-borg", h.borg.Home)
+	h.identity("org2", true, "-borg", filepath.Join(h.dir, "org"))
 	h.must("org2", "sync")
 	tree := h.chainTree("org")
 	if !h.hasTree("org2", tree) {

@@ -11,9 +11,8 @@ import (
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/nodeapi"
 
-	"github.com/lightwebinc/borg/reader"
-
 	"github.com/lightwebinc/bsecret/internal/state"
+	"github.com/lightwebinc/bsecret/internal/vread"
 )
 
 // The pool keeps its coins in a file of its own, and a coin leaves that
@@ -66,7 +65,7 @@ func Reconcile(ctx context.Context, st *state.State, pool *bwallet.Pool, asset n
 			continue
 		}
 		by, err := asset.Spender(ctx, o.TxID, o.Vout)
-		err = reader.QuietSpend(err)
+		err = vread.QuietSpend(err)
 		switch {
 		case err != nil:
 			note("coin %s was taken from the pool by a run that stopped before it recorded what spent it, and the node could not say whether it is spent (%v): it is looked at again by the next command", op, err)

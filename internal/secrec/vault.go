@@ -30,7 +30,8 @@ const (
 	VKStale   = 17
 	VKRoot    = 18
 	VKCreated = 19
-	vkLast    = VKCreated
+	VKOrigin  = 20
+	vkLast    = VKOrigin
 )
 
 // Entry is one change a vault token lists: a version of a secret entering
@@ -65,7 +66,8 @@ type Vault struct {
 	Stale   uint64           // key 17, secrets in the set still keyed under an earlier epoch
 	Root    [32]byte         // key 18, SetRoot after this transition
 	Created uint64           // key 19, Unix seconds, a claim
-	Extra   cbor.Map         // integer keys above 19, preserved and ignored
+	Origin  [OriginLen]byte  // key 20, the governor's origin: the group's organization is [Hall, Origin]
+	Extra   cbor.Map         // integer keys above 20, preserved and ignored
 }
 
 func checkEntries(a []Entry) error {
@@ -219,6 +221,7 @@ func (v *Vault) Encode() ([]byte, error) {
 		{Key: uint64(VKStale), Val: v.Stale},
 		{Key: uint64(VKRoot), Val: append([]byte(nil), v.Root[:]...)},
 		{Key: uint64(VKCreated), Val: v.Created},
+		{Key: uint64(VKOrigin), Val: append([]byte(nil), v.Origin[:]...)},
 	}
 	return record.Encode(m, v.Extra, MaxVaultRecord)
 }
@@ -363,6 +366,15 @@ func DecodeVault(p []byte) (*Vault, error) {
 	if v.Created, err = f.Uint(VKCreated, 1, MaxTime); err != nil {
 		return nil, err
 	}
+	if b, err = f.BytesN(VKOrigin, OriginLen); err != nil {
+		return nil, err
+	}
+	copy(v.Origin[:], b)
+	if v.Origin == ([OriginLen]byte{}) {
+		// No organization begins at the zero outpoint: a vault with it
+		// names no governor.
+		return nil, fmt.Errorf("%w: origin is all zero", ErrRange)
+	}
 	if err := v.cross(); err != nil {
 		return nil, err
 	}
@@ -405,7 +417,7 @@ func Rekeys(pred, next *Vault) bool { return next.Epoch > pred.Epoch }
 // retirement of what it held until nothing is left under an earlier epoch.
 func CheckVaultTransition(pred *Vault, predTxid [32]byte, next *Vault) error {
 	if next.Crypt != pred.Crypt || !bytes.Equal(next.Org, pred.Org) || next.Vault != pred.Vault ||
-		next.Hall != pred.Hall || next.Group != pred.Group || !sameLabels(next.Labels, pred.Labels) ||
+		next.Hall != pred.Hall || next.Origin != pred.Origin || next.Group != pred.Group || !sameLabels(next.Labels, pred.Labels) ||
 		next.Anchor != pred.Anchor || next.Seq != pred.Seq+1 || next.Prev != predTxid {
 		return ErrTransition
 	}

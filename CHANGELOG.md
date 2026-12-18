@@ -7,6 +7,16 @@ until 1.0, a minor release may change the configuration.
 
 ### Changed
 
+- **Breaking, configuration:** a private crypt's membership is read with
+  borg's version 2 reader, not asked of a borg host. The Go module reads
+  each governor `[hall, origin]` the organization's vaults name from two or
+  more `BSECRET_HALL_URL` hosts against its headers and its chain view
+  (`BSECRET_ASSET_URL` or `BSECRET_CHAIN`, now required with
+  `BSECRET_PRIVATE`); an asker is a member when a group of a governor holds
+  its key. Version 2 borg hosts have no `member-of` class, so the old
+  question was refused and every member was refused with it. The
+  TypeScript host has no version 2 reader and now refuses to start with
+  `BSECRET_PRIVATE`, naming the Go module.
 - **Breaking, record format:** the vault record gains key 20, `origin`
   (bytes(36), required, fixed at the first token). With key 7 `hall` it names
   the vault's governor, the borg version 2 organization `[hall, origin]`

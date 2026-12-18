@@ -628,6 +628,33 @@ func TestVectorsThroughTheEngine(t *testing.T) {
 	if err := json.Unmarshal(b, &index); err != nil {
 		t.Fatal(err)
 	}
+	// GovernorsOf names every [hall, origin] a rooted token of the vault
+	// names, and nothing else.
+	govs := 0
+	for _, v := range r.ls.vaults {
+		want := map[Governor]bool{}
+		var crypt, org string
+		for _, ts := range v.bySeq {
+			for _, tk := range ts {
+				crypt, org = tk.rec.Crypt, hex.EncodeToString(tk.rec.Org)
+				if tk.rooted {
+					want[Governor{Hall: tk.rec.Hall, Origin: tk.rec.Origin}] = true
+				}
+			}
+		}
+		if crypt == "" {
+			continue
+		}
+		for _, g := range r.ls.GovernorsOf(crypt, org) {
+			if !want[g] {
+				t.Errorf("governor %s %x is no rooted token's", g.Hall, g.Origin[:4])
+			}
+			govs++
+		}
+	}
+	if govs == 0 {
+		t.Error("no vault names a governor")
+	}
 	for _, c := range index.Chain {
 		st, _ := r.ls.TokenStatus(c.Txid)
 		if st != c.Status || !r.ls.Rooted(c.Txid) {

@@ -71,8 +71,8 @@ is green field.
 
 Steps 1 to 4 are done. Open:
 
-- The TypeScript host's private read still asks the version 1 `member-of`
-  query.
+- The TypeScript host refuses private crypts: it has no borg version 2
+  reader. The Go module reads each governor through borg's reader.
 - `enroll approve` still runs the version 1 borg command line; borg has no
   version 2 command line yet. The end-to-end reference host test is still
   version 1 for the same reason.

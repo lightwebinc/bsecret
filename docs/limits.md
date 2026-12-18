@@ -122,7 +122,7 @@ this version chooses) or **the contract's** (a record bound).
 
 | Limit | Default | Hard cap | Why | Plane and unicast |
 | --- | --- | --- | --- | --- |
-| A membership answer kept (`BSECRET_MEMBER_TTL`) | 60 s | at least 1 s | Each asker not one of the organizations costs one `member-of` question per hall and borg host; a removal reaches the gate within this long | Same |
+| A membership answer kept (`BSECRET_MEMBER_TTL`) | 60 s | 1 to 600 s | Each asker not one of the organizations costs one borg read of each governor; a removal reaches the gate within this long | Same |
 | Askers whose membership is kept | 10000 | fixed | The oldest is forgotten first, and asked about again when it returns | Same |
 | A borg host's answer | 5 s, 16 MiB | fixed | A borg host that does not answer in time leaves the asker refused, not served | Same |
 

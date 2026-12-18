@@ -1202,10 +1202,12 @@ the organizations it serves. Then:
 3. it answers a key it serves exactly as it answers on its open route:
    nothing in an answer, a record or the classes changes.
 
-Who is a member is borg's: a host takes it from the `member-of` class of
-`ls_borg` (borg's spec section 10.2) for the halls the organization's vaults
-in the crypt name, asked of hosts its operator names, and MAY keep an
-answer for a time it states. A reader asks a private crypt's hosts every
+Who is a member is borg's: a host reads it with borg's version 2 reader
+(borg's spec sections 9 and 10), for each governor `[hall, origin]` the
+organization's vaults in the crypt name, from two or more hosts of the hall,
+against its own headers and a spend source; an asker is a member when a
+group of a governor holds its key. A host MAY keep an answer for a time it
+states. A reader asks a private crypt's hosts every
 question over BRC-104 as its own identity (configuration key
 `lookup_auth`); a writer's confirmations at the hosts are such questions,
 asked as the organization.

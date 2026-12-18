@@ -35,6 +35,7 @@ import (
 	"github.com/lightwebinc/bcommon/guard"
 	"github.com/lightwebinc/bcommon/headers"
 	"github.com/lightwebinc/bcommon/termsroute"
+	"github.com/lightwebinc/borg/hostclient"
 
 	"github.com/lightwebinc/bsecret/internal/secrec"
 )
@@ -47,6 +48,9 @@ const (
 	MinSpendTable    = 65536
 	DefaultMemberTTL = 60
 	MinMemberTTL     = 1
+	// MaxMemberTTL bounds how long a member removed from every group may
+	// still be served.
+	MaxMemberTTL = 600
 )
 
 // The rows journal's group commit window (BSECRET_JOURNAL_SYNC_MS): lines
@@ -80,8 +84,9 @@ type Config struct {
 	Response termsroute.ResponseBudgetConfig
 	Accept   termsroute.AcceptConfig
 	// Private are the private crypts and the organizations each is served
-	// to; HallURLs the borg hosts asked who is a member; MemberTTL how long
-	// an answer is kept.
+	// to; HallURLs the hosts of the governors' halls, two or more, which
+	// borg's reader reads against the host's chain view (BSECRET_ASSET_URL
+	// or BSECRET_CHAIN, ChainSpec); MemberTTL how long an answer is kept.
 	Private   map[string]map[string]bool
 	HallURLs  []string
 	MemberTTL time.Duration
@@ -204,19 +209,37 @@ func ParsePrivate(raw string, carried []string) (map[string]map[string]bool, err
 }
 
 // ParseHallURLs parses BSECRET_HALL_URL: a comma list of http or https
-// base URLs.
+// base URLs, each normalized (scheme and host in lowercase, the scheme's
+// default port and a trailing slash dropped). Two that name one host are
+// refused: borg's reader counts hosts, and one host twice is not two.
 func ParseHallURLs(raw string) ([]string, error) {
 	var out []string
+	seen := map[string]bool{}
 	for _, u := range strings.Split(raw, ",") {
-		s := strings.TrimRight(strings.TrimSpace(u), "/")
+		s := strings.TrimSpace(u)
 		if s == "" {
 			continue
 		}
 		p, err := url.Parse(s)
-		if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || p.RawQuery != "" || p.Fragment != "" {
+		if err != nil || p.Host == "" || p.RawQuery != "" || p.Fragment != "" || p.User != nil || p.Opaque != "" {
 			return nil, fmt.Errorf("BSECRET_HALL_URL: %q is not an http or https base URL", s)
 		}
-		out = append(out, s)
+		scheme, host := strings.ToLower(p.Scheme), strings.ToLower(p.Hostname())
+		if scheme != "http" && scheme != "https" || host == "" {
+			return nil, fmt.Errorf("BSECRET_HALL_URL: %q is not an http or https base URL", s)
+		}
+		defaultPort := (scheme == "http" && p.Port() == "80") || (scheme == "https" && p.Port() == "443")
+		if port := p.Port(); port != "" && !defaultPort {
+			host = net.JoinHostPort(host, port)
+		} else if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		n := scheme + "://" + host + strings.TrimRight(p.EscapedPath(), "/")
+		if seen[n] {
+			return nil, fmt.Errorf("BSECRET_HALL_URL: %q names a host already listed (%s)", s, n)
+		}
+		seen[n] = true
+		out = append(out, n)
 	}
 	return out, nil
 }
@@ -323,13 +346,19 @@ func ParseConfig(getenv func(string) string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	if ttlS > MaxMemberTTL {
+		return nil, fmt.Errorf("BSECRET_MEMBER_TTL: %d is above %d seconds: a member removed from every group would be served that long", ttlS, MaxMemberTTL)
+	}
 	c.MemberTTL = time.Duration(ttlS) * time.Second
 	if len(c.Private) > 0 {
 		if c.Listen == "" || c.PayeeKey == nil {
 			return nil, errors.New("BSECRET_PRIVATE makes crypts private: BSECRET_LISTEN (the terms route, where they are asked) and BSECRET_PAYEE_KEY (the route's BRC-104 identity) are required")
 		}
-		if len(c.HallURLs) == 0 {
-			return nil, errors.New("BSECRET_PRIVATE serves the members of the named organizations' groups: BSECRET_HALL_URL names the borg hosts asked who they are")
+		if len(c.HallURLs) < hostclient.MinHosts {
+			return nil, fmt.Errorf("BSECRET_PRIVATE serves the members of the governors' groups, which borg's reader reads from the governors' halls: BSECRET_HALL_URL names %d or more of their hosts, so that one host cannot answer alone", hostclient.MinHosts)
+		}
+		if c.ChainSpec() == "" {
+			return nil, errors.New("BSECRET_PRIVATE serves the members of the governors' groups, which borg's reader verifies against a spend source: set the chain view, BSECRET_ASSET_URL (the node's asset service) or BSECRET_CHAIN (woc:main or woc:test)")
 		}
 	}
 	charged := false
@@ -358,4 +387,16 @@ func CheckNoSync(raw string) error {
 		}
 	}
 	return nil
+}
+
+// ChainSpec is the host's chain view as the borg command line's chain
+// option spells it (nodeapi.ParseChain): asset:<BSECRET_ASSET_URL>, else
+// BSECRET_CHAIN; empty when neither is set.
+func (c *Config) ChainSpec() string {
+	switch {
+	case c.Accept.AssetURL != "":
+		return "asset:" + c.Accept.AssetURL
+	default:
+		return c.Accept.Chain
+	}
 }

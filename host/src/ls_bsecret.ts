@@ -1037,16 +1037,6 @@ export class SecretLookupService implements LookupService {
     return { q, priced: !q.class.free && this.priced.has(q.class.name) }
   }
 
-  /** The halls the rooted tokens of org's vaults in crypt name, ascending. */
-  hallsOf(crypt: string, org: string): string[] {
-    const halls = new Set<string>()
-    for (const id of this.vaultsByOrg.get(`${crypt}|${org}`) ?? []) {
-      const v = this.vaults.get(this.vaultKey(crypt, org, id))
-      for (const ts of v?.bySeq.values() ?? []) for (const t of ts) if (t.rooted) halls.add(t.rec.hall)
-    }
-    return [...halls].sort(cmp)
-  }
-
   /** The carriers held for one version of one secret whose status is one of want, by txid, at most 8. */
   private held(vkey: string, id: string, version: number, b: Branch | undefined, want: readonly CarrierStatus[]): CarrierEntry[] {
     return [...(this.versions.get(`${vkey}|${id}`)?.get(version) ?? [])]

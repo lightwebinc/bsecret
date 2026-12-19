@@ -216,9 +216,8 @@ docker-smoke-host:
 	[ "$$rc" = 64 ] && echo "$$out" | grep -q 'BSECRET_CRYPTS is empty' || { echo "docker-smoke-host: want exit 64, got $$rc"; exit 1; }; \
 	echo "docker-smoke-host: ok ($$img)"
 
-# The quickstart compose project, smoke-checked until QUICKSTART.md is
-# rewritten for borg version 2: the chain starts and the version 2 bsecret
-# and borg commands run. Needs this repository's images (docker-build) and
-# borg's command image.
+# QUICKSTART.md, run as written, in the quickstart compose project. Needs
+# Docker with Compose: it builds its images from this checkout and pulls
+# the overlay-engine host image.
 quickstart-check:
 	scripts/quickstart-check.sh

@@ -98,7 +98,8 @@ $ docker compose exec org borg bind reader -to engineering
 ```
 
 The group's members hold its key; the organization is one of them too,
-because it writes the secrets. The role `reader` releases every secret,
+because it writes the secrets, and borg adds the organization's custody
+key to every group as well. The role `reader` releases every secret,
 and the binding gives it to the group.
 
 ### 5. A vault, and a secret

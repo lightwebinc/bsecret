@@ -3,7 +3,16 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.13.0 - 2026-12-19
+
+### Changed
+
+- Pins borg v0.15.0 (was v0.14.0), the latest borg release.
+  The quickstart builds the borg command at this pin, and from v0.15.0 it
+  keeps the root's custody key in every group it makes (hosts reported
+  `custody-missing` for groups made by v0.14.0).
+  `scripts/quickstart-check.sh` counts the custody key among the group's
+  members.
 
 ### Removed
 

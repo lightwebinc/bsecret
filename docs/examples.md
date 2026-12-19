@@ -73,12 +73,12 @@ the crypt's, add `hall_hosts`. With a node and a broadcaster of your own:
 
 The governor already runs, with a group whose members include the
 wallet's identity key and a role holding `bsecret/release/*` bound to the
-group (borg's quickstart runs these steps); its hall and origin are in the
+group ([QUICKSTART.md](../QUICKSTART.md) runs these steps); its hall and origin are in the
 config (`hall`, `origin`):
 
 ```console
 $ bsecret init
-created /home/you/.bsecret around the identity key of the wallet at http://127.0.0.1:3321
+created /home/you/.bsecret around the identity key of the wallet at json+http://127.0.0.1:3321
 identity     02c6…9a1e
 fund address 1BnB…3xET (main)
 ```

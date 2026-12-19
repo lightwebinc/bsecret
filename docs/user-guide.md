@@ -476,13 +476,22 @@ publishes it first.
 
 ## 13. A second machine
 
+A machine that only reads is a member: it makes a key of its own and
+enrolls (section 8), and no key is copied to it.
+
+A machine that writes as the owner needs the organization's key, which
+stays in its root wallet. The wallet answers on loopback, so the owner's
+home runs where that wallet runs. On a machine with a wallet that holds
+the same root key:
+
 ```console
-$ bsecret init -from identity.json    # the organization's key, carried by hand
+$ bsecret -wallet wire:json+http://127.0.0.1:3321 init
 $ bsecret fund -txid <...>
 $ bsecret sync
 ```
 
-`sync` rebuilds the home's record from the hosts: each vault's chain, the
+A home is used from one host at a time: move it, rather than run two, when
+you can ([usage.md](usage.md#one-host-at-a-time)). `sync` rebuilds the home's record from the hosts: each vault's chain, the
 current records, the names (through the owner's own wraps), the versions
 an interval vault's other home published and has not listed yet, and every
 commitment ever listed. If two homes change one vault, one of them loses

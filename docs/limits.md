@@ -278,7 +278,7 @@ not do, stated so that nobody finds it by accident.
    since a sweep returns the value. The module sets no submission rate of
    its own: a host operator sets one in front of the host
    ([host.md](host.md)).
-10. **A key in a wallet of its own stops at two places.** With `wallet =
+10. **A key in a wallet of its own stops at one place.** With `wallet =
     wire:<URL>` `payee settle` is refused: it takes payments into an
     embedded wallet (a priced question is paid by the wallet itself)
     ([usage.md](usage.md#the-identity-key-in-a-wallet-of-its-own)).

@@ -67,14 +67,15 @@ The governor is a borg organization (`[hall, origin]`) with a group whose
 members include the owner's key, and a role holding `bsecret/release/*`
 bound to that group (`borg role define`, `borg bind`;
 [borg](https://github.com/lightwebinc/borg)). A release asks the governor
-for `bsecret/release/<name>`. Every key lives in a BRC-100 wallet. No node
+for `bsecret/release/<name>`. The organization's root key is in a BRC-100
+wallet; a member's or a machine's key may be the home's own. No node
 is needed: by default bsecret reads from WhatsOnChain and broadcasts
 through GorillaPool's public arcade, checking every proof against the
 headers; use your own node where you have one. Nothing is mined for you:
 fund the bsecret home with a payment from your own wallet.
 
 ```console
-$ cat > ~/.bsecret/config <<'CONF'
+$ mkdir -p ~/.bsecret && cat > ~/.bsecret/config <<'CONF'
 network    = main
 mode       = unicast
 wallet     = wire:json+http://127.0.0.1:3321

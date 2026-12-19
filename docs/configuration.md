@@ -204,7 +204,7 @@ headers     woc:main tip 970084
 
 | Command | Flag | Default | Meaning |
 | --- | --- | --- | --- |
-| `init` | `-borg DIR` | none | make the home around a borg home's identity key |
+| `init` | `-borg DIR` | none | make the home around `DIR/identity.json`, a borg version 1 home's identity key; a version 2 borg home keeps its key in a wallet, so set `wallet` instead |
 | `init` | `-from FILE` | none | make the home around an `identity.json` carried by hand |
 | `fund` | `-txid TXID` | none | import this mined payment you sent to the fund address, read from the chain view (mainnet, testnet) |
 | `fund` | `-beef FILE` | none | import that payment as the BEEF your wallet handed over; `-` reads standard input (mainnet, testnet) |
@@ -332,5 +332,7 @@ for this instance, and run once with `-take-lease` when an
 existing home first gets one ([usage.md](usage.md#one-host-at-a-time)).
 
 `ghcr.io/lightwebinc/bsecret-devchain` (the `devchain` build target) is the
-sandbox's local regtest chain, and `bsecret-host` borg's host image with
-the bsecret module added ([host.md](host.md)).
+sandbox's local regtest chain. A host runs the `overlay-engine` image with
+the borg and bsecret modules ([host.md](host.md)); `bsecret-host`, borg's
+TypeScript host image with the frozen TypeScript module added, carries
+borg version 1 only.

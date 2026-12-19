@@ -63,21 +63,32 @@ image `ghcr.io/lightwebinc/bsecret` (`make docker-build`).
 
 ## Example: a vault on mainnet
 
-The owner is a borg organization with a group that has run `borg org
-signer` once ([borg](https://github.com/lightwebinc/borg)). No node is
-needed: by default bsecret reads from WhatsOnChain and broadcasts through
-GorillaPool's public arcade, checking every proof against the headers; use
-your own node where you have one. Nothing is mined for you: fund the
-bsecret home with a payment from your own wallet.
+The governor is a borg organization (`[hall, origin]`) with a group whose
+members include the owner's key, and a role holding `bsecret/release/*`
+bound to that group (`borg role define`, `borg bind`;
+[borg](https://github.com/lightwebinc/borg)). A release asks the governor
+for `bsecret/release/<name>`. Every key lives in a BRC-100 wallet. No node
+is needed: by default bsecret reads from WhatsOnChain and broadcasts
+through GorillaPool's public arcade, checking every proof against the
+headers; use your own node where you have one. Nothing is mined for you:
+fund the bsecret home with a payment from your own wallet.
 
 ```console
-$ bsecret -network main init -borg ~/.borg      # a home around the organization's identity
+$ cat > ~/.bsecret/config <<'CONF'
+network    = main
+mode       = unicast
+wallet     = wire:json+http://127.0.0.1:3321
+hosts      = https://host-a.example.com,https://host-b.example.com
+hall       = example_<suffix>
+origin     = <the organization's origin>
+CONF
+$ bsecret init                                  # a home around the wallet's identity key
 identity     02c6…9a1e
 fund address 1EUY…zipY (main)
 $ # send about 20,000 sat from your own wallet to the fund address (a vault and ninety versions cost under 10,000)
 $ bsecret fund -txid <txid of that payment>     # once mined; or fund -beef FILE at once
 $ bsecret crypt new example                     # give the printed BSECRET_CRYPTS line to your hosts
-$ bsecret vault create engineering              # a vault on a borg group; its display name is drawn at random
+$ bsecret vault create engineering -name ops    # a vault on a borg group
 $ bsecret put db/password < new-password.txt    # a version, listed in a mined token
 $ bsecret get db/password | psql ...            # a member reads, every check in order
 $ borg org remove <key> -group engineering      # the removal is borg's: a new epoch
@@ -85,9 +96,9 @@ $ bsecret rotate -set db/password=new.txt -same-all   # acknowledge, re-key, swe
 $ bsecret -org <key> -vault <id> audit -free    # anyone: the trail, from headers
 ```
 
-The owner's bsecret home is made around the identity of its borg home and
-shares nothing else with it: the group's chain and its epoch keys are read
-from the hall's hosts by borg's own packages. Members and auditors need no
+The owner's bsecret home shares nothing with its borg home but the
+wallet: the organization's chain, its groups and their epoch keys are read
+from the hall's hosts by borg's own reader. Members and auditors need no
 coin. The full walk on mainnet or testnet is
 [docs/examples.md](docs/examples.md); a sandbox on one machine that needs
 no coin is [QUICKSTART.md](QUICKSTART.md).

@@ -280,9 +280,7 @@ not do, stated so that nobody finds it by accident.
    ([host.md](host.md)).
 10. **A key in a wallet of its own stops at two places.** With `wallet =
     wire:<URL>` `payee settle` is refused: it takes payments into an
-    embedded wallet (a priced question is paid by the wallet itself). And
-    borg, which signs the
-    organization's group tokens and wraps, reads the key from its own home
+    embedded wallet (a priced question is paid by the wallet itself)
     ([usage.md](usage.md#the-identity-key-in-a-wallet-of-its-own)).
 11. **A machine's join request is admitted on the owner's word.** Its
     signature proves only that it was made by the key it names; `enroll

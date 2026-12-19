@@ -16,13 +16,13 @@ payments the host recorded.
 ```text
   borg home (the organization)                           hosts of the hall (tm_borg_<hall>, ls_borg)
   ────────────────────────────                           ──────────────────────────────────────────
-  borg org create, group create, org signer ───────────▶ the group's chain, the wraps of each epoch
-  borg org remove <key> -group G  (a new epoch) ───────▶ a group token, wraps to the members who remain
-        │ identity.json
+  borg org create, group create, role define, bind ────▶ the organization's chain: group records, wraps of each epoch
+  borg org remove <key> -group G  (a new epoch) ───────▶ a group record, wraps to the members who remain
+        │ the same BRC-100 wallet (the root key)
         ▼
   bsecret home (the owner)                               hosts of the crypt (tm_bsecret_<crypt>, ls_bsecret)
   ────────────────────────                               ──────────────────────────────────────────────────
-  init -borg DIR ─▶ fund ─▶ vault create <group> ──────▶ vault token seq 0, mined, with its chain tree
+  init ─▶ fund ─▶ vault create <group> ──────▶ vault token seq 0, mined, with its chain tree
         ◀── borg's reader: the governor's chain and the group, the epoch key (the wrap to this home's own key)
   put <name> ─▶ a carrier (ciphertext, both wraps) ────▶ facade (plane) or each host (unicast)
                a vault token listing it, mined ────────▶ facade and every host named
@@ -60,20 +60,23 @@ there (`-v bsecret-home:/home/nonroot/.bsecret`) and pass settings as
 
 ## bsecret and a borg home
 
-A vault's owner is a borg organization: the key that signs every vault
-token and every carrier is the organization's identity key, and the vault's
-readers are the members of one of the organization's groups. bsecret does
+A vault's owner is a borg organization's root: the key that signs every
+vault token and every carrier is the identity key of the organization's
+root wallet, and the vault's readers are the members of one of the
+organization's groups. bsecret does
 none of borg's work and keeps none of borg's state.
 
-- **The identity is shared, the homes are not.** `bsecret init -borg DIR`
-  makes a bsecret home around the identity key of the borg home `DIR`: it
-  copies `DIR/identity.json` and reads nothing else, then or later.
-  (`-from FILE` takes an identity file carried by hand, for a home on
-  another machine.) The two homes keep separate coin pools, state files and
-  locks: bsecret's fund address is derived under its own protocol, so coin
-  paid to a borg home is not bsecret's, and a bsecret command never writes
-  into a borg home. A member does the same with its own borg home, and a
-  key that is in no borg home uses a plain `bsecret init`.
+- **The wallet is shared, the homes are not.** The owner makes its
+  bsecret home around the organization's root wallet (`wallet =
+  wire:<URL>`, then `bsecret init`), the wallet borg uses. The two homes
+  keep separate coin pools, state files and locks: bsecret's fund address
+  is derived under its own protocol, so coin in the wallet is not
+  bsecret's, and a bsecret command never writes into a borg home. A member
+  does the same with its own wallet, or keeps its key in the home with a
+  plain `bsecret init`. `init -from FILE` makes a home around an identity
+  file carried by hand; `init -borg DIR` takes `DIR/identity.json`, which a
+  borg version 1 home kept and a version 2 home does not (its key is in the
+  wallet).
 - **The group is read from the hall's hosts.** Every command that needs the
   group (its chain, its epochs, who removed whom and when) asks the hosts
   of the group's hall through borg's own `reader` package and verifies
@@ -112,7 +115,7 @@ both the hall and the crypt.
 
 | Command | Needs a home | Needs | What it does |
 | --- | --- | --- | --- |
-| `init [-borg DIR \| -from FILE]` | creates it | nothing | identity key and empty coin pool; prints the identity and the fund address. `-borg` makes the home around a borg home's identity, `-from` around an identity file |
+| `init [-borg DIR \| -from FILE]` | creates it | nothing | identity key (or the wallet's, with `wallet = wire:<URL>`) and empty coin pool; prints the identity and the fund address. `-from` makes the home around an identity file, `-borg` around a borg version 1 home's `identity.json` (a version 2 borg home keeps no key) |
 | `fund -txid TXID` | yes | `chain`, `header_url` (defaults on main and test) | imports a mined payment you sent from your own wallet to the fund address, read from the chain view, once its proof checks. How a home is funded on mainnet and testnet |
 | `fund -beef FILE\|- [-refuse-unmined]` | yes | `header_url` | imports that payment from the BEEF your wallet handed over, with no lookup: a mined one once its proof checks, an unmined one (unless `-refuse-unmined` or `fund_unmined = refuse`) once its parents' proofs check and it verifies against them, held back until it mines and sent to `settle` in case the wallet did not |
 | `fund [-blocks N]` | yes | `rpc`, `chain = asset:<URL>` | coinbase: only on a regtest chain you run (development and tests). Mines coinbase to the fund address through `generatetoaddress`. Refused on network `main`. `-batch N` blocks a call; `-rescan` re-reads the last `-blocks` blocks for coinbase the pool lacks and mines nothing |

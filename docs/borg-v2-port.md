@@ -1,16 +1,20 @@
 # Moving bsecret to borg version 2
 
-bsecret reads borg version 1 (borg v0.12.x): a group is its own chain of
+> **Done.** bsecret reads borg version 2 since v0.12.0 (borg v0.14.0).
+> This note is kept as the record of the move; what is still open is in
+> section 5.
+
+bsecret read borg version 1 (borg v0.12.x): a group was its own chain of
 group tokens, owned by an organization identity key. Borg version 2 names
 an organization `[hall, origin]`, keeps its groups as records in the
 organization's chain, and has no organization identity key. This note
-maps every use bsecret makes of borg version 1 onto version 2, and lists
-what version 2 does not yet give and what needs a ruling before the code
-moves.
+maps every use bsecret made of borg version 1 onto version 2, and listed
+what version 2 did not yet give and what needed a ruling before the code
+moved.
 
 ## 1. Mapping
 
-| bsecret today (v1) | Where | Version 2 | State |
+| bsecret before (v1) | Where | Version 2 | State |
 | --- | --- | --- | --- |
 | `reader.Client` (hosts, floor, source) | cmd, engine, vread | `reader.Reader` plus `hostclient.Hosts` (two hosts or more) and `nodespend.Source`/`Spenders` | equivalent |
 | `rd.Group(hall, org, gid)` and `GroupView` (canonical group chain, `Begins`, `Members`, `EpochsOf`) | vread/group.go | `Reader.Read(hall, origin)` then `Org.Group(id)` (`borgrec.GroupState`), `Org.GroupsOf(key)` | equivalent, by organization not by key |

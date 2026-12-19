@@ -76,6 +76,7 @@ Steps 1 to 4 are done. Open:
 - `enroll approve` still runs the version 1 borg command line; borg has no
   version 2 command line yet. The end-to-end reference host test is still
   version 1 for the same reason.
-- The borg dependency is a pseudo-version until borg tags its next release.
+- The quickstart is version 1 and out of date; its check is a smoke until
+  a version 2 host image and a wallet that runs on the devchain exist.
 - `serve` decrypts a value before its release check, because the value's
   name is inside the payload.

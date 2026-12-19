@@ -1,5 +1,14 @@
 # Quickstart
 
+> **Out of date for 0.12.0.** This walk-through describes bsecret 0.10.0 on
+> borg version 1. From 0.12.0 bsecret reads borg version 2 (borg v0.14.0),
+> whose command holds no key and needs a BRC-100 wallet, and whose hosts
+> are overlay-engine with the Go modules: the TypeScript host below refuses
+> a private crypt. A version 2 walk-through waits for a host image with
+> those modules and a wallet that runs on the local chain.
+> [docs/borg-v2-port.md](docs/borg-v2-port.md) has what changed and
+> [docs/host.md](docs/host.md) how a host runs.
+
 Two ways in. **On mainnet or testnet** you fund the owner's home with a
 small payment from your own wallet and use overlay hosts that carry the
 borg and bsecret modules. **In the local development sandbox** a private

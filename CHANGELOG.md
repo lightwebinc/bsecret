@@ -3,10 +3,12 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.12.0 - 2026-12-19
 
 ### Changed
 
+- Pins borg v0.14.0 and bcommon v0.54.0, the first tagged releases of borg
+  version 2 (the borg pin was an untagged commit of its v2 branch).
 - **Breaking, configuration:** a private crypt's membership is read with
   borg's version 2 reader, not asked of a borg host. The Go module reads
   each governor `[hall, origin]` the organization's vaults name from two or

@@ -3,6 +3,18 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Removed
+
+- `init -borg DIR`. It read `DIR/identity.json`, which a borg version 2
+  home never has: its key is in its wallet. The way to make a home around
+  that key is the wallet itself (`wallet = wire:<URL>`, then `bsecret
+  init`), and every later command needs `wallet` set regardless, so the
+  flag has no version 2 equivalent worth keeping. `init -borg` now exits 2
+  with that advice; `init -from FILE` still takes an identity file carried
+  by hand.
+
 ## 0.12.1 - 2026-12-19
 
 ### Changed

@@ -87,7 +87,7 @@ func TestTheOrganizationKeyInAWalletOfItsOwn(t *testing.T) {
 	h.want(h.run("hsm", "x", "put", "db/password"), exitUsage, "keeps its key in a wallet of its own")
 	// A wallet that is not on this machine, and a key copied in, are refused.
 	h.want(h.run("hsm", "", "-wallet", "wire:http://192.0.2.1:3321", "doctor"), exitUsage, "must be loopback")
-	h.want(h.run("other", "", "-wallet", w, "init", "-borg", filepath.Join(h.dir, "org")), exitUsage, "a home's key is in one place")
+	h.want(h.run("other", "", "-wallet", w, "init", "-from", filepath.Join(h.dir, "org", "identity.json")), exitUsage, "a home's key is in one place")
 	h.want(h.run("org", "", "-wallet", w, "init"), exitUsage, "holds an embedded key")
 	// payee settle takes into an embedded wallet (a priced question is paid
 	// by the wallet: TestPricedQuestionPaidByTheHomesOwnWallet).

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -488,9 +489,11 @@ func TestUsageAndExitCodes(t *testing.T) {
 	}
 }
 
-// A home is made around a borg home's identity; nothing else of the borg
-// home is read, and the two keep separate coin.
-func TestInitAroundABorgHome(t *testing.T) {
+// A home is made around an identity file carried by hand; the directory it
+// came from is not written, and the two keep separate coin. init -borg, which
+// read a borg home's identity.json, is refused with what replaced it: a borg
+// version 2 home keeps its key in a wallet.
+func TestInitAroundAnIdentityFile(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)
 	org := h.organization()
@@ -498,9 +501,27 @@ func TestInitAroundABorgHome(t *testing.T) {
 	if !strings.Contains(r.stdout, "identity     "+org) || !strings.Contains(r.stderr, "exists; left as it is") {
 		t.Fatalf("a second init:\n%s\n%s", r.stdout, r.stderr)
 	}
-	h.want(h.run("org", "", "init", "-borg", filepath.Join(h.dir, "org")), exitUsage, "has an identity already")
-	h.want(h.run("fresh", "", "init", "-borg", filepath.Join(h.dir, "org"), "-from", "x"), exitUsage, "exclusive")
-	h.want(h.run("fresh", "", "init", "-borg", filepath.Join(h.dir, "nowhere")), exitUsage, "no such file")
+	h.want(h.run("org", "", "init", "-from", filepath.Join(h.dir, "org", "identity.json")), exitUsage, "has an identity already")
+	h.want(h.run("fresh", "", "init", "-from", filepath.Join(h.dir, "nowhere", "identity.json")), exitUsage, "no such file")
+	// A borg version 2 home: settings and a wallet, no identity.json. -borg
+	// says what to do instead, and makes no home.
+	v2 := filepath.Join(h.dir, "borg-v2")
+	if err := os.MkdirAll(v2, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(v2, "borg.json"), []byte(`{"hall":"example_abcdefghij","wallet":"json+http://127.0.0.1:3321"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-borg", v2}, {"init", "-borg", v2, "-from", "x"}} {
+		r := h.run("v2owner", "", args...)
+		h.want(r, exitUsage, "init -borg is removed")
+		if !strings.Contains(r.stderr, "Set wallet to the wallet that home uses") || !strings.Contains(r.stderr, "init -from FILE") {
+			t.Fatalf("%v: the refusal does not say what to do:\n%s", args, r.stderr)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(h.dir, "v2owner")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("init -borg made a home: %v", err)
+	}
 	// The home holds an identity file of mode 0600 in a directory of 0700.
 	for name, mode := range map[string]os.FileMode{"": 0o700, "identity.json": 0o600} {
 		st, err := os.Stat(filepath.Join(h.dir, "org", name))
@@ -508,8 +529,8 @@ func TestInitAroundABorgHome(t *testing.T) {
 			t.Errorf("%q: %v %v", name, st.Mode(), err)
 		}
 	}
-	// A home made around a device's borg home takes its key, and the borg
-	// home is not written by bsecret: it holds what it held.
+	// A home made around an identity file takes its key, and the directory
+	// the file is in is not written by bsecret: it holds what it held.
 	dev := filepath.Join(h.dir, "borg-dev")
 	k, _ := ec.NewPrivateKey()
 	id, _ := json.Marshal(map[string]string{"wif": k.Wif()})
@@ -519,8 +540,8 @@ func TestInitAroundABorgHome(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dev, "identity.json"), id, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if r := h.must("dev", "init", "-borg", dev); !strings.Contains(r.stdout, "identity     "+hex.EncodeToString(k.PubKey().Compressed())) {
-		t.Fatalf("init -borg:\n%s", r.stdout)
+	if r := h.must("dev", "init", "-from", filepath.Join(dev, "identity.json")); !strings.Contains(r.stdout, "identity     "+hex.EncodeToString(k.PubKey().Compressed())) {
+		t.Fatalf("init -from:\n%s", r.stdout)
 	}
 	entries, err := os.ReadDir(dev)
 	if err != nil {

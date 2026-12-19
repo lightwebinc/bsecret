@@ -169,7 +169,7 @@ func TestSyncLearnsUnlistedVersions(t *testing.T) {
 	h.vault("-anchor", "interval")
 	h.put("svc/token", "t1")
 	h.put("svc/token", "t2", "-defer")
-	h.identity("org2", true, "-borg", filepath.Join(h.dir, "org"))
+	h.identity("org2", true, "-from", filepath.Join(h.dir, "org", "identity.json"))
 	if r := h.must("org2", "sync"); !strings.Contains(r.stdout, "unlisted 1 version(s)") {
 		t.Fatalf("sync:\n%s\n%s", r.stdout, r.stderr)
 	}
@@ -410,7 +410,7 @@ func TestALostTransitionDoesNotStopOtherWork(t *testing.T) {
 	h.mustIn("org", "tok", "-vault", other, "put", "api/token")
 	// A second home of the organization, with coin and funding trees of
 	// its own, caught up by sync.
-	h.identity("org2", true, "-borg", filepath.Join(h.dir, "org"))
+	h.identity("org2", true, "-from", filepath.Join(h.dir, "org", "identity.json"))
 	h.must("org2", "sync")
 	tipA, tipB := h.tipOf(one), h.tipOf(other)
 	// The first home's transition of the first vault is persisted and not

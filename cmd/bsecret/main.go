@@ -48,8 +48,8 @@ const (
 const usageText = `usage: bsecret [global flags] <command> [flags] [arguments]
 
 identity (a home):
-  init [-from FILE | -borg DIR] create the home: identity key and coin pool;
-                                -borg: around the identity of a borg home
+  init [-from FILE]             create the home: identity key and coin pool
+                                (with wallet set, around that wallet's key)
   fund -txid TXID               import a mined payment you sent to the fund address
   fund -beef FILE|-             import that payment as the BEEF your wallet handed over
   fund [-blocks N] [-rescan]    coinbase: only on a regtest chain you run

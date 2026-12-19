@@ -3,6 +3,24 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Changed
+
+- The quickstart is version 2: a compose project with a stand-in chain
+  (devchain, with its journal), two hosts on the `overlay-engine` image
+  pinned by digest with the borg and bsecret modules, and one BRC-100
+  wallet (bfinger's walletd) per person or machine, the organization's
+  paid by `devchain fund`. QUICKSTART.md and `scripts/quickstart-check.sh`
+  walk the same steps: an organization and a group (borg), a role that
+  releases secrets, a vault and a secret, the secret served to a member
+  and refused to a stranger, a machine enrolled and the vault re-keyed to
+  the group's new epoch. The quickstart no longer needs borg's images or
+  the TypeScript host image.
+- bcommon at the devchain fix after v0.56.0 (asset headers carry their
+  fields, so borg's reader takes the devchain's best block) and devkit
+  v0.3.0; the host's vendored TypeScript library is v0.56.0.
+
 ## 0.12.0 - 2026-12-19
 
 ### Changed

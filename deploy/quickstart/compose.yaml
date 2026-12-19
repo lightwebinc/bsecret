@@ -1,169 +1,126 @@
-# The quickstart: all of bsecret on one machine, in minutes, with no coin.
-# A local chain stands in for the network; two overlay hosts run the borg
-# module and the bsecret module over one MySQL, host-a with a terms route
-# that prices the audit and history questions; and the borg and bsecret
-# commands run beside them, in unicast mode, so every object goes to both
-# hosts. QUICKSTART.md walks through it.
+# The quickstart: bsecret on borg version 2, on one machine, in minutes,
+# with no coin. QUICKSTART.md walks through it.
 #
-# The chain (bsecret-devchain) has no proof of work and no peers, and
-# nothing it mines is money: it is for trying bsecret, never for a network.
-# Every password here is a throwaway meant to be seen.
+#   chain           a local stand-in chain (bsecret's devchain): a node, a
+#                   broadcaster and a header source in one; its journal
+#                   replays it after a restart
+#   host-a, host-b  two overlay hosts (the overlay-engine image, pinned by
+#                   digest) with the borg and bsecret modules, carrying the
+#                   hall example_qzxkvbmwtr and the crypt example_hmqzvtkwrx
+#   org, alice,     one container per person or machine: a BRC-100 wallet
+#   build, stranger (walletd) and the bsecret and borg commands beside it.
+#                   org's wallet is the organization's root and the vault's
+#                   owner; alice is a member; build is a machine that
+#                   enrolls; stranger is no member at all
 #
-# Optional: BSECRET_IMAGE, BSECRET_HOST_IMAGE, DEVCHAIN_IMAGE and BORG_IMAGE
-# name the images (default: tag latest). bsecret and borg are published;
-# bsecret-host and bsecret-devchain are not, so build them first
-# (QUICKSTART.md).
+# Nothing the chain mines is money: it is for trying bsecret, never for a
+# network. The hall and the crypt are fixed here so the hosts can start
+# with everything else; on a network you make your own (`borg hall new`,
+# `bsecret crypt new`).
 
 name: bsecret-quickstart
 
 x-host: &host
-  # Built locally by `make docker-build-host`; not published.
-  image: ${BSECRET_HOST_IMAGE:-ghcr.io/lightwebinc/bsecret-host:latest}
+  image: ghcr.io/lightwebinc/overlay-engine:0.33.0@sha256:5c87787508c87b7582ce5c73eee61d58d5da5d1cf011016840314072ee6750a4
   depends_on:
-    db:
-      condition: service_healthy
     chain:
       condition: service_started
+  environment:
+    OVERLAY_MODULES: borg,bsecret
+    OVERLAY_TOPICS: tm_borg_example_qzxkvbmwtr,tm_bsecret_example_hmqzvtkwrx
+    BORG_HALLS: example_qzxkvbmwtr
+    BORG_STATE_DIR: /var/lib/overlay-engine/borg
+    BSECRET_CRYPTS: example_hmqzvtkwrx
+    BSECRET_STATE_DIR: /var/lib/overlay-engine/bsecret
+    OVERLAY_CHAIN_TRACKER_URL: http://chain:8080
+    # The stand-in chain's headers claim regtest work and start from a
+    # zero hash.
+    OVERLAY_CHAIN_NETWORK: all
+    OVERLAY_GENESIS_HASH: "0000000000000000000000000000000000000000000000000000000000000000"
   restart: unless-stopped
 
+x-person: &person
+  build:
+    context: ../..
+    dockerfile: deploy/quickstart/member.Dockerfile
+  depends_on:
+    chain:
+      condition: service_started
+    host-a:
+      condition: service_healthy
+    host-b:
+      condition: service_healthy
+  # bsecret's settings, read as BSECRET_<KEY> (docs/configuration.md).
+  # borg keeps its own in its home (QUICKSTART.md, step 3).
+  environment:
+    BSECRET_NETWORK: regtest
+    BSECRET_MODE: unicast
+    BSECRET_WALLET: wire:http://127.0.0.1:3301
+    BSECRET_HOSTS: http://host-a:8280,http://host-b:8280
+    BSECRET_CRYPT: example_hmqzvtkwrx
+    BSECRET_HALL: example_qzxkvbmwtr
+    BSECRET_VAULT: ops
+    BSECRET_CHAIN: asset:http://chain:8080
+    # The chain's chaintracks v2 service, at the place an Arcade keeps it:
+    # headers with their fields, which borg's reader checks proofs against.
+    BSECRET_HEADER_URL: arcade:http://chain:8080/arcade
+    BSECRET_SETTLE: rpc:http://chain:8080/rpc
+    BSECRET_RPC: http://chain:8080/rpc
+    # The hosts read the same chain's headers, so a mined token needs no
+    # propagation delay here; on a network leave the default of 60s.
+    BSECRET_DELAY: 0s
+  restart: unless-stopped
+
+# Each person has a fixed host name: a home is leased to the host that
+# uses it, and a fixed name keeps the lease across a restart.
 services:
   chain:
-    # Built locally by `make docker-build`; not published.
-    image: ${DEVCHAIN_IMAGE:-ghcr.io/lightwebinc/bsecret-devchain:latest}
+    build:
+      context: ../..
+      target: devchain
     volumes:
       - chain:/var/lib/devchain
     restart: unless-stopped
 
-  db:
-    image: mysql:26@sha256:9092489f49fb59c4ba6c1425c6a59f71f864f24bf4339a5a26b718adc7a8b343
-    environment:
-      MYSQL_DATABASE: overlay_a
-      MYSQL_USER: overlay
-      MYSQL_PASSWORD: quickstart
-      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
-    command:
-      - --innodb-buffer-pool-size=128M
-      - --performance-schema=OFF
-    configs:
-      - source: second-database
-        target: /docker-entrypoint-initdb.d/second-database.sql
-    volumes:
-      - db:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uoverlay -pquickstart --silent"]
-      interval: 3s
-      timeout: 5s
-      retries: 60
-    restart: unless-stopped
-
-  # host-a sells the audit and history questions on its terms route (port
-  # 8090), paid to BSECRET_PAYEE_KEY. Both hosts carry the crypt and the
-  # hall the vault's group lives in.
   host-a:
     <<: *host
-    environment:
-      BSECRET_CRYPTS: ${BSECRET_CRYPTS:-}
-      BORG_HALLS: ${BORG_HALLS:-}
-      BSECRET_LISTEN: 0.0.0.0:8090
-      BSECRET_PRICES: history=5,history-after=5,audit=20,audit-after=20
-      BSECRET_PAYEE_KEY: ${BSECRET_PAYEE_KEY:-}
-      # The local chain's asset API: how the host sees a payment it holds
-      # for confirmation mine, after which the same payment buys the answer.
-      BSECRET_ASSET_URL: http://chain:8080
-      OVERLAY_KNEX_URL: mysql://overlay:quickstart@db:3306/overlay_a
-      OVERLAY_CHAIN_TRACKER_URL: http://chain:8080
     volumes:
-      - state-a:/var/lib/bsecret
-      - borg-state-a:/var/lib/borg
-    ports:
-      - "127.0.0.1:8381:8080"
-      - "127.0.0.1:8391:8090"
+      - host-a:/var/lib/overlay-engine
 
   host-b:
     <<: *host
-    environment:
-      BSECRET_CRYPTS: ${BSECRET_CRYPTS:-}
-      BORG_HALLS: ${BORG_HALLS:-}
-      OVERLAY_KNEX_URL: mysql://overlay:quickstart@db:3306/overlay_b
-      OVERLAY_CHAIN_TRACKER_URL: http://chain:8080
     volumes:
-      - state-b:/var/lib/bsecret
-      - borg-state-b:/var/lib/borg
-    ports:
-      - "127.0.0.1:8382:8080"
+      - host-b:/var/lib/overlay-engine
 
-  # The borg command, run with `docker compose run --rm -T borg <command>`:
-  # the organization, its members and its group are borg's. Its homes are
-  # in the named volume `borg-home`, one directory each, named by BORG_HOME.
-  borg:
-    image: ${BORG_IMAGE:-ghcr.io/lightwebinc/borg:latest}
-    profiles: [cli]
-    environment:
-      BORG_NETWORK: regtest
-      BORG_MODE: unicast
-      BORG_HOSTS: http://host-a:8080,http://host-b:8080
-      BORG_HALL: ${BORG_HALLS:-}
-      BORG_ORG: ${BSECRET_ORG:-}
-      BORG_DELAY: 0s
-      BORG_HEADER_URL: http://chain:8080
-      BORG_CHAIN: asset:http://chain:8080
-      BORG_RPC: http://chain:8080/rpc
-      BORG_SETTLE: rpc:http://chain:8080/rpc
-      # Each `docker compose run` is a new container with a new host name:
-      # a fixed host id keeps the home's lease this command's (borg reads
-      # it once it takes a lease on its homes).
-      BORG_HOST_ID: quickstart-borg
+  org:
+    <<: *person
+    hostname: org
     volumes:
-      - borg-home:/home/nonroot/.borg
+      - org:/home/nonroot
 
-  # The bsecret command, run with `docker compose run --rm -T bsecret
-  # <command>`. Its homes (identities, coin pools, state) are in the named
-  # volume `home`, one directory each, named by BSECRET_HOME. It reads the
-  # borg homes, to make each of its own around a borg home's identity
-  # (init -borg), and host-a's state directory, for the payee's settle.
-  bsecret:
-    image: ${BSECRET_IMAGE:-ghcr.io/lightwebinc/bsecret:latest}
-    profiles: [cli]
-    environment:
-      BSECRET_NETWORK: regtest
-      BSECRET_MODE: unicast
-      BSECRET_HOSTS: http://host-a:8080,http://host-b:8080
-      BSECRET_PAID_HOST: http://host-a:8090
-      BSECRET_CRYPT: ${BSECRET_CRYPTS:-}
-      BSECRET_HALL: ${BORG_HALLS:-}
-      BSECRET_ORG: ${BSECRET_ORG:-}
-      BSECRET_CONTENT: /var/lib/bsecret-content
-      # The hosts read the same local chain's headers as the command, so a
-      # mined token needs no propagation delay here; on a network leave the
-      # default of 60s.
-      BSECRET_DELAY: 0s
-      BSECRET_HEADER_URL: http://chain:8080
-      BSECRET_CHAIN: asset:http://chain:8080
-      BSECRET_RPC: http://chain:8080/rpc
-      BSECRET_SETTLE: rpc:http://chain:8080/rpc
-      # Each `docker compose run` is a new container with a new host name,
-      # and the home's lease would refuse the second one: a fixed host id
-      # names this command (docs/usage.md, "One host at a time").
-      BSECRET_HOST_ID: quickstart-cli
+  alice:
+    <<: *person
+    hostname: alice
     volumes:
-      - home:/home/nonroot/.bsecret
-      - borg-home:/home/nonroot/.borg:ro
-      - content:/var/lib/bsecret-content
-      - state-a:/var/lib/bsecret-a:ro
+      - alice:/home/nonroot
 
-configs:
-  second-database:
-    content: |
-      CREATE DATABASE IF NOT EXISTS overlay_b;
-      GRANT ALL PRIVILEGES ON overlay_b.* TO 'overlay'@'%';
+  build:
+    <<: *person
+    hostname: build
+    volumes:
+      - build:/home/nonroot
+
+  stranger:
+    <<: *person
+    hostname: stranger
+    volumes:
+      - stranger:/home/nonroot
 
 volumes:
-  borg-home:
-  borg-state-a:
-  borg-state-b:
+  alice:
+  build:
   chain:
-  content:
-  db:
-  home:
-  state-a:
-  state-b:
+  host-a:
+  host-b:
+  org:
+  stranger:

@@ -69,14 +69,13 @@ is green field.
 
 ## 5. State
 
-Steps 1 to 4 are done. Open:
+Steps 1 to 4 are done. `enroll approve` runs borg's version 2 command
+(`org add <key> -group <group>`), and the quickstart walks version 2 end
+to end: an organization, a vault, a member served, a stranger refused, a
+machine enrolled. Open:
 
 - The TypeScript host refuses private crypts: it has no borg version 2
   reader. The Go module reads each governor through borg's reader.
-- `enroll approve` still runs the version 1 borg command line; borg has no
-  version 2 command line yet. The end-to-end reference host test is still
-  version 1 for the same reason.
-- The quickstart is version 1 and out of date; its check is a smoke until
-  a version 2 host image and a wallet that runs on the devchain exist.
+- The end-to-end reference host test is still version 1.
 - `serve` decrypts a value before its release check, because the value's
   name is inside the payload.

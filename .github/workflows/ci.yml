@@ -80,41 +80,24 @@ jobs:
       - name: vectors match the TypeScript codec
         run: npm run vectors-check
 
-  # QUICKSTART.md, run as written (scripts/quickstart-check.sh): what a
-  # newcomer runs. It needs borg's command and host images at the tag go.mod
-  # pins, built from borg's repository at that tag.
+  # QUICKSTART.md, run as written (scripts/quickstart-check.sh): the compose
+  # project builds the chain and one wallet per person from this checkout
+  # and pulls the overlay-engine host image, as a newcomer does.
   quickstart:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: "1.27.5"
-      - name: borg's images, at the tag go.mod pins
-        run: |
-          v=$(sed -n 's#^\s*github.com/lightwebinc/borg \(v[^ ]*\).*#\1#p' go.mod)
-          git clone --quiet --depth 1 --branch "$v" https://github.com/lightwebinc/borg "$RUNNER_TEMP/borg"
-          cd "$RUNNER_TEMP/borg"
-          make docker-build VERSION="$v"
-          make docker-build-host VERSION="$v" REFERENCE_HOST_IMAGE=${{ vars.REFERENCE_HOST_IMAGE || 'ghcr.io/lightwebinc/overlay-blueprints:0.5.0' }}
-      - name: images
-        run: |
-          make docker-build
-          make docker-build-host BORG_HOST_IMAGE=ghcr.io/lightwebinc/borg-host:latest
-      # The stack publishes fixed host ports, so one quickstart runs at a
-      # time on a runner; any bsecret-quickstart-check-* stack left is an
-      # orphan of a canceled run (cancel skips the script's teardown), so it
-      # is removed first.
+      # Any bsecret-quickstart-check-* stack left is an orphan of a canceled
+      # run (cancel skips the script's teardown), so it is removed first.
       - name: the quickstart, as written
         run: |
-          flock /tmp/bsecret-quickstart.lock sh -c '
-            docker ps -aq --filter name=^bsecret-quickstart-check- | xargs -r docker rm -f
-            docker network ls -q --filter name=^bsecret-quickstart-check- | xargs -r docker network rm
-            docker volume ls -q --filter name=^bsecret-quickstart-check- | xargs -r docker volume rm
-            make quickstart-check'
+          docker ps -aq --filter name=^bsecret-quickstart-check- | xargs -r docker rm -f
+          docker network ls -q --filter name=^bsecret-quickstart-check- | xargs -r docker network rm
+          docker volume ls -q --filter name=^bsecret-quickstart-check- | xargs -r docker volume rm
+          make quickstart-check
 
   # golangci-lint with .golangci.yml. Full history: the config reports only
   # findings newer than its baseline commit.

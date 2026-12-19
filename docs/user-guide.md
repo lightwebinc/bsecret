@@ -173,7 +173,9 @@ vault and opens every self wrap, and borg uses the same wallet. The key
 never enters either home: every signature and decryption is asked of the
 wallet ([usage.md](usage.md#the-identity-key-in-a-wallet-of-its-own) lists
 each call, for its permission policy). The two homes keep separate coin,
-state and locks, and bsecret never writes into the borg home. Put the
+state and locks, and bsecret never writes into the borg home. The wallet
+is the one your borg home's `borg.json` names (`"wallet"`), with `wire:`
+before it; bsecret reads nothing else of the borg home. Put the
 `wallet` line and the addresses in `~/.bsecret/config`
 ([configuration.md](configuration.md) has examples): the crypt's hosts, the
 hall's hosts when they are others, and on a multicast plane the facade.
@@ -568,6 +570,7 @@ every endpoint answers.
 | `DISAGREES` (exit 3) | one host lacks what another answered | `bsecret fill` |
 | `WITHHELD` (exit 3) | the hosts answer tokens of the vault above the last one that links: a token between is missing | other hosts; `bsecret fill` |
 | `REFUSED token`, `REFUSED carrier` (exit 3) | the host named answered something that does not verify: a token, or a carrier whose bytes were substituted or damaged; it is not used, and the value is read from the hosts that answered what does | that host is at fault; tell its operator |
+| `init -borg is removed` (exit 2) | a borg home keeps its key in a wallet, not in a file bsecret could read | set `wallet` to the wallet the borg home's `borg.json` names, with `wire:` before it, and run `bsecret init` (section 6) |
 | `another bsecret command is using the home` (exit 2) | one command at a time uses a home, a read too | wait for it, and run the command again |
 | `homelock: the home ... is leased to the host ...` (exit 2) | the home is used from another host | if nothing there uses it any more, run one command with `-take-lease` to move it here ([usage.md](usage.md#one-host-at-a-time)) |
 | `no host answers its carrier` (exit 3) | the vault lists it and no host holds it; proves nothing | `bsecret fill`, or the owner publishes it again |

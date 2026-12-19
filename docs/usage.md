@@ -74,9 +74,11 @@ none of borg's work and keeps none of borg's state.
   bsecret's, and a bsecret command never writes into a borg home. A member
   does the same with its own wallet, or keeps its key in the home with a
   plain `bsecret init`. `init -from FILE` makes a home around an identity
-  file carried by hand; `init -borg DIR` takes `DIR/identity.json`, which a
-  borg version 1 home kept and a version 2 home does not (its key is in the
-  wallet).
+  file carried by hand. A borg home keeps no identity file (its key is in
+  its wallet), so there is no `init` flag that reads a borg home: set
+  `wallet` to the wallet its `borg.json` names, with `wire:` before it
+  (`json+http://127.0.0.1:3321` becomes `wire:json+http://127.0.0.1:3321`).
+  `init -borg DIR` is refused with that advice.
 - **The group is read from the hall's hosts.** Every command that needs the
   group (its chain, its epochs, who removed whom and when) asks the hosts
   of the group's hall through borg's own `reader` package and verifies
@@ -115,7 +117,7 @@ both the hall and the crypt.
 
 | Command | Needs a home | Needs | What it does |
 | --- | --- | --- | --- |
-| `init [-borg DIR \| -from FILE]` | creates it | nothing | identity key (or the wallet's, with `wallet = wire:<URL>`) and empty coin pool; prints the identity and the fund address. `-from` makes the home around an identity file, `-borg` around a borg version 1 home's `identity.json` (a version 2 borg home keeps no key) |
+| `init [-from FILE]` | creates it | nothing | identity key (or the wallet's, with `wallet = wire:<URL>`) and empty coin pool; prints the identity and the fund address. `-from` makes the home around an identity file. An owner whose key is a borg organization's sets `wallet` to the wallet borg uses instead |
 | `fund -txid TXID` | yes | `chain`, `header_url` (defaults on main and test) | imports a mined payment you sent from your own wallet to the fund address, read from the chain view, once its proof checks. How a home is funded on mainnet and testnet |
 | `fund -beef FILE\|- [-refuse-unmined]` | yes | `header_url` | imports that payment from the BEEF your wallet handed over, with no lookup: a mined one once its proof checks, an unmined one (unless `-refuse-unmined` or `fund_unmined = refuse`) once its parents' proofs check and it verifies against them, held back until it mines and sent to `settle` in case the wallet did not |
 | `fund [-blocks N]` | yes | `rpc`, `chain = asset:<URL>` | coinbase: only on a regtest chain you run (development and tests). Mines coinbase to the fund address through `generatetoaddress`. Refused on network `main`. `-batch N` blocks a call; `-rescan` re-reads the last `-blocks` blocks for coinbase the pool lacks and mines nothing |

@@ -668,24 +668,32 @@ func (g *global) tallies(eng *engine.Engine) {
 	}
 }
 
-const initHelp = `usage: bsecret init [-from FILE | -borg DIR]
+const initHelp = `usage: bsecret init [-from FILE]
 
 Create the home (mode 0700): an identity key and an empty coin pool. Print
 the identity key and the fund address for the configured network. A home
 that exists is left alone and printed.
 
 A vault's owner is a borg organization: the key that signs every token and
-every carrier is the organization's identity key. So an owner's home is
-made around that key: -borg DIR takes it from the borg home DIR (its
-identity.json), and -from FILE from an identity file carried by hand.
-Nothing else of the borg home is read, then or later: the group's chain and
-its epoch keys are read from the hall's hosts, and the two homes keep
-separate coin pools, state and locks. The file is the organization's key:
-carry it as the secret it is.
+every carrier is the organization's identity key, which a borg home keeps
+in its wallet. So an owner's home is made around that wallet: set wallet
+to the wallet borg uses (wire:<URL>) and run init. The two homes keep
+separate coin pools, state and locks, and nothing of the borg home is read:
+the group's chain and its epoch keys are read from the hall's hosts.
 
-A member's home is made the same way around the key the group names, which
-is the member's borg home's; or, for a key that is in no borg home, with a
-plain init.`
+-from FILE makes the home around an identity file carried by hand instead.
+The file is the key: carry it as the secret it is.
+
+A member's home is made the same way around the key the group names: the
+member's own wallet, or for a key in no wallet a plain init.`
+
+// borgFlagRemoved is the answer to init -borg DIR, which read DIR's
+// identity.json: a borg version 2 home has none, since its key is in its
+// wallet, and a home made around that wallet needs wallet set on every
+// command after init anyway.
+const borgFlagRemoved = "init -borg is removed: a borg home keeps its key in a wallet, not in an identity.json. " +
+	"Set wallet to the wallet that home uses (its borg.json \"wallet\", with wire: before it) and run bsecret init, " +
+	"or init -from FILE for an identity file carried by hand"
 
 // adoptIdentity copies an identity file into a home that has none.
 func adoptIdentity(home, from string) error {
@@ -704,7 +712,7 @@ func adoptIdentity(home, from string) error {
 	}
 	dst := filepath.Join(home, "identity.json")
 	if _, err := os.Stat(dst); err == nil {
-		return usage("the home %s has an identity already; -from and -borg make a new home", home)
+		return usage("the home %s has an identity already; -from makes a new home", home)
 	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
 		return err
@@ -715,20 +723,18 @@ func adoptIdentity(home, from string) error {
 func cmdInit(_ context.Context, g *global, args []string) error {
 	fs := g.flagSet("init", initHelp)
 	from := fs.String("from", "", "an identity.json: make this home around that identity key")
-	borg := fs.String("borg", "", "a borg home: make this home around its identity key")
+	// -borg is kept only to say what replaced it.
+	borg := fs.String("borg", "", "removed: set wallet to the borg home's wallet")
 	if pos, err := parse(fs, args); err != nil {
 		return err
 	} else if len(pos) > 0 {
 		return usage("init takes no arguments")
 	}
-	if *from != "" && *borg != "" {
-		return usage("-from and -borg are exclusive")
-	}
-	if (*from != "" || *borg != "") && g.cfg.Wallet != "" && g.cfg.Wallet != config.WalletEmbedded {
-		return usage("-from and -borg copy a key into the home, and wallet names a wallet that holds it: a home's key is in one place")
-	}
 	if *borg != "" {
-		*from = filepath.Join(*borg, "identity.json")
+		return usage("%s", borgFlagRemoved)
+	}
+	if *from != "" && g.cfg.Wallet != "" && g.cfg.Wallet != config.WalletEmbedded {
+		return usage("-from copies a key into the home, and wallet names a wallet that holds it: a home's key is in one place")
 	}
 	// The lock is taken before the identity is copied in and before the
 	// wallet is made or opened: a home that exists may be in use.

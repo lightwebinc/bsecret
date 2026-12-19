@@ -649,7 +649,7 @@ func TestSyncOnASecondHome(t *testing.T) {
 	id := h.vault()
 	h.put("db/password", "one")
 	h.put("api/token", "tok")
-	org2 := h.identity("org2", true, "-borg", filepath.Join(h.dir, "org"))
+	org2 := h.identity("org2", true, "-from", filepath.Join(h.dir, "org", "identity.json"))
 	if org2 != h.env["BSECRET_ORG"] {
 		t.Fatal("the second home is another identity")
 	}
@@ -953,7 +953,7 @@ func TestALostTransition(t *testing.T) {
 	h.put("db/password", "one")
 	// A second home of the organization, with coin and funding trees of
 	// its own, caught up by sync: two instances never share a tree.
-	h.identity("org2", true, "-borg", filepath.Join(h.dir, "org"))
+	h.identity("org2", true, "-from", filepath.Join(h.dir, "org", "identity.json"))
 	h.must("org2", "sync")
 	// Between the first home's evidence and its send, the second home's
 	// transition takes the vault's tip.

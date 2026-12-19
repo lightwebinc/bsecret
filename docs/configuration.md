@@ -204,7 +204,6 @@ headers     woc:main tip 970084
 
 | Command | Flag | Default | Meaning |
 | --- | --- | --- | --- |
-| `init` | `-borg DIR` | none | make the home around `DIR/identity.json`, a borg version 1 home's identity key; a version 2 borg home keeps its key in a wallet, so set `wallet` instead |
 | `init` | `-from FILE` | none | make the home around an `identity.json` carried by hand |
 | `fund` | `-txid TXID` | none | import this mined payment you sent to the fund address, read from the chain view (mainnet, testnet) |
 | `fund` | `-beef FILE` | none | import that payment as the BEEF your wallet handed over; `-` reads standard input (mainnet, testnet) |

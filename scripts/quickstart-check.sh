@@ -65,7 +65,8 @@ as org borg org create 'Example Organization' | tee create.txt
 ORIGIN=$(sed -n 's/^origin *\([0-9a-f]\{72\}\)$/\1/p' create.txt)
 [ -n "$ORIGIN" ] || fail "org create printed no origin"
 as org borg group create engineering -member "$ORG" -member "$ALICE" | tee group.txt
-grep -q 'engineering epoch 0, 2 members$' group.txt || fail "group create"
+# Three members: borg (v0.15.0 on) adds the root's custody key to every group.
+grep -q 'engineering epoch 0, 3 members$' group.txt || fail "group create"
 as org borg role define reader -permission 'bsecret/release/*' | tee role.txt
 as org borg bind reader -to engineering | tee bind.txt
 grep -q 'kind 0 role reader$' role.txt && grep -q 'kind 1 role reader$' bind.txt || fail "role define, bind"
@@ -90,7 +91,7 @@ as build bsecret -org "$ORG" enroll request -label build-1 | tee request.txt
 REQUEST=$(grep '^bsecret-join-v1\.' request.txt)
 [ -n "$REQUEST" ] || fail "enroll request printed no request"
 as org bsecret enroll approve "$REQUEST" | tee approve.txt
-grep -q "^grant *$BUILD$" approve.txt && grep -q 'engineering epoch 1, 3 members$' approve.txt || fail "enroll approve"
+grep -q "^grant *$BUILD$" approve.txt && grep -q 'engineering epoch 1, 4 members$' approve.txt || fail "enroll approve"
 as build bsecret -org "$ORG" enroll wait -timeout 2m -poll 2s | tee wait.txt
 grep -q '^enrolled ' wait.txt || fail "enroll wait"
 rc=0; as org bsecret due >due.txt 2>&1 || rc=$?

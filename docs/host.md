@@ -1,14 +1,65 @@
 # Running a bsecret host
 
-A bsecret host is an ordinary overlay host that loads the bsecret module: one
-file, `host/bundle/bsecret-module.js`, which mounts the topic manager
-`tm_bsecret_<name>_<suffix>` for each crypt it carries and the lookup service
-`ls_bsecret` for all of them ([spec.md](spec.md) sections 10 and 11). The
-module imports nothing but `@bsv/sdk` (the host's own copy) and Node's
-built-ins; bcommon is inlined. It holds no key and decrypts nothing: the
-reader's side of a secret is not in the file.
+A bsecret host is an ordinary overlay host that mounts the bsecret module:
+the topic manager `tm_bsecret_<name>_<suffix>` for each crypt it carries and
+the lookup service `ls_bsecret` for all of them ([spec.md](spec.md)
+sections 10 and 11). It holds no key and decrypts nothing: the reader's
+side of a secret is not in the module.
+
+The host we run is [overlay-engine](https://github.com/lightwebinc/overlay-engine),
+the Go overlay host, which compiles this repository's Go module (`module/`,
+[below](#the-go-module)) in and mounts it when `OVERLAY_MODULES` names
+`bsecret`. A version 2 host is its container image with the borg and
+bsecret modules, as [the quickstart](../QUICKSTART.md) runs it. The
+TypeScript module under `host/` is frozen (bug fixes only) and has no borg
+version 2 reader ([below](#the-frozen-typescript-module)).
 
 ## Build and deploy
+
+### The overlay-engine image
+
+`ghcr.io/lightwebinc/overlay-engine:<version>` carries the bsecret module
+at the version that release pins. Run it by digest. One host carries a
+crypt and, when `BORG_HALLS` is set, the hall its vaults' groups live in:
+
+```yaml
+services:
+  host-a:
+    image: ghcr.io/lightwebinc/overlay-engine:<version>@sha256:<digest>
+    ports: ["8280:8280"]
+    volumes: [host-a:/var/lib/overlay-engine]
+    environment:
+      OVERLAY_MODULES: borg,bsecret
+      OVERLAY_TOPICS: tm_borg_example_qzxkvbmwtr,tm_bsecret_example_hmqzvtkwrx
+      BORG_HALLS: example_qzxkvbmwtr
+      BORG_STATE_DIR: /var/lib/overlay-engine/borg
+      BSECRET_CRYPTS: example_hmqzvtkwrx
+      BSECRET_STATE_DIR: /var/lib/overlay-engine/bsecret
+      OVERLAY_CHAIN_TRACKER_URL: https://headers.example.com
+volumes:
+  host-a: {}
+```
+
+A host that carries only crypts, with the groups' hall on other hosts,
+sets `OVERLAY_MODULES=bsecret` and no `BORG_HALLS`. Keep every state
+directory under the volume. The image's port, volume, user and healthcheck
+(`/readyz` on 8280) are overlay-engine's
+[container contract](https://github.com/lightwebinc/overlay-engine/blob/main/docs/container.md).
+The overlay-engine binary takes the same variables.
+
+The host must run with no broadcaster, and must not enable an unordered
+synchronization of unspent outputs for `tm_bsecret_` topics (spec sections
+11.1 and 11.6). The module refuses to start on a host whose
+`OVERLAY_SYNC_PEERS` names one: such a synchronization never carries a
+chain's spent tokens, and drops what a topic manager refuses without trying
+it again. A crypt is joined by replay (below).
+
+### The frozen TypeScript module
+
+`make module` bundles the TypeScript module into one file,
+`host/bundle/bsecret-module.js`, for a TypeScript reference overlay host.
+It imports nothing but `@bsv/sdk` (the host's own copy) and Node's
+built-ins; bcommon is inlined.
 
 ```console
 $ (cd host && npm ci)   # once
@@ -27,11 +78,8 @@ BSECRET_STATE_DIR=/var/lib/bsecret
 BSECRET_HEADERS_URL=https://headers.example.com
 ```
 
-### As an image
-
-`host/Dockerfile` adds the module to borg's host image, which is a
-reference overlay host with the borg module in it, so one image carries a
-crypt and the hall its vaults' groups live in:
+`host/Dockerfile` adds the module to borg's TypeScript host image (borg
+version 1), as `bsecret-host`:
 
 ```console
 $ make docker-build-host BORG_HOST_IMAGE=<borg's host image>
@@ -40,18 +88,9 @@ $ make docker-build-host BORG_HOST_IMAGE=<borg's host image>
 The image's entrypoint requires `BSECRET_CRYPTS` and, when `OVERLAY_TOPICS`
 and `OVERLAY_MODULES` are unset, derives them: `tm_bsecret_<crypt>` for each
 crypt and the bsecret module, and, when `BORG_HALLS` is set,
-`tm_borg_<hall>` for each hall and the borg module beside it. A host that
-carries only crypts, with the groups' hall on other hosts, sets no
-`BORG_HALLS` and loads only the bsecret module. `BSECRET_STATE_DIR` is
-`/var/lib/bsecret`: mount a volume there. An unset `OVERLAY_ADMIN_TOKEN` is
-replaced by a random one for the run.
-
-The host must run with no broadcaster, and must not enable an unordered
-synchronization of unspent outputs for `tm_bsecret_` topics (spec sections
-11.1 and 11.6). The module refuses to start on a host whose
-`OVERLAY_SYNC_PEERS` names one: such a synchronization never carries a
-chain's spent tokens, and drops what a topic manager refuses without trying
-it again. A crypt is joined by replay (below).
+`tm_borg_<hall>` for each hall and the borg module beside it.
+`BSECRET_STATE_DIR` is `/var/lib/bsecret`: mount a volume there. An unset
+`OVERLAY_ADMIN_TOKEN` is replaced by a random one for the run.
 
 ## Configuration
 
@@ -59,7 +98,7 @@ it again. A crypt is joined by replay (below).
 | --- | --- | --- |
 | `BSECRET_CRYPTS` | required | the crypt identifiers this host carries, a comma list. Every `tm_bsecret_` topic in `OVERLAY_TOPICS` must be one of them, or the module refuses to start: a bsecret topic left to the host's default manager would admit anything |
 | `BSECRET_STATE_DIR` | required | an absolute directory kept for the host's life (below) |
-| `BSECRET_HEADERS_URL` | `OVERLAY_CHAIN_TRACKER_URL` when it is an `http` or `https` URL | the header source admission checks proofs against, in the reference host's native shape (`/v1/root/<height>`, `/v1/tip`). Required when the host's own source is another kind |
+| `BSECRET_HEADERS_URL` | `OVERLAY_CHAIN_TRACKER_URL` when it is an `http` or `https` URL | the header source admission checks proofs against, in the host's native shape (`/v1/root/<height>`, `/v1/tip`). Required when the host's own source is another kind |
 | `BSECRET_RETENTION_DAYS` | 31 | how long a host keeps a carrier it no longer answers, where it holds the vault's chain (below). At least 31 |
 | `BSECRET_UNHELD_HOURS` | 24 | the same for a carrier of a vault whose chain the host does not hold. At least 24 |
 | `BSECRET_MAX_BEEF` | 262144 | the host's BEEF bound, in bytes. At least 262144 |

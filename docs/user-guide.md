@@ -17,10 +17,11 @@ the owner can always read what it wrote. And once under the key of one
 **epoch** of a borg group, so the members of that epoch, and nobody else,
 can open it.
 
-**A group and its epochs are borg's.** An organization (an identity key)
-runs groups with borg. A group's membership is a chain of mined tokens.
-Every time the organization removes a member, the group begins a new epoch
-with a new key that the removed member never receives. bsecret does not
+**A group and its epochs are borg's.** An organization, named by its
+hall and origin (`[hall, origin]`), runs groups with borg: its chain of
+mined tokens commits each group's records. Every time the organization
+removes a member, the group begins a new epoch with a new key that the
+removed member never receives. bsecret does not
 manage members: to give someone access you add their key to the group with
 borg, and to take it away you remove it.
 
@@ -112,9 +113,9 @@ checkout (`make bsecret`, Go 1.27.2 or later), or run the image
 `ghcr.io/lightwebinc/bsecret` (built by `make docker-build`) with a volume
 at `/home/nonroot/.bsecret`. The organization and its groups are borg's,
 so an owner also needs the `borg` command (`make borg` builds the one this
-version was tested with). A host is borg's host image with the bsecret
-module added, or the module on a reference overlay host
-([host.md](host.md)). `bsecret doctor` shows the home and asks every
+version was tested with). A host is the `overlay-engine` image with the
+borg and bsecret modules (`OVERLAY_MODULES=borg,bsecret`), as the
+quickstart runs it ([host.md](host.md)). `bsecret doctor` shows the home and asks every
 configured endpoint whether it answers; it changes nothing.
 [../QUICKSTART.md](../QUICKSTART.md) runs all of it in containers on one
 machine with no coin, and [examples.md](examples.md) on mainnet or testnet.
@@ -124,8 +125,9 @@ machine with no coin, and [examples.md](examples.md) on mainnet or testnet.
 | Word | Meaning |
 | --- | --- |
 | home | a directory holding one identity: its key, its coin and its state. Secret: the owner's key opens everything it wrote |
-| organization, owner | an identity key that runs groups with borg and owns vaults here |
-| group, epoch | borg's: a chain of tokens naming the members, and one generation of the group's key; every removal begins an epoch |
+| organization, governor | a borg organization, named `[hall, origin]`, whose root is a BRC-100 wallet; it runs the groups and its policy decides each release. A vault names its governor |
+| owner | the identity key that writes a vault: in practice the organization's root wallet, a member of the vault's group |
+| group, epoch | borg's: a line of group records the organization's chain commits, naming the members, and one generation of the group's key; every removal begins an epoch |
 | crypt | the topic `tm_bsecret_<name>_<suffix>` a set of hosts carries, shared by any number of owners |
 | vault | a chain of mined tokens that lists every version of every secret it holds, bound to one group for good |
 | secret, version | a named value; each new value, or each re-keying of the same value, is a version with a content key of its own |
@@ -141,8 +143,8 @@ machine with no coin, and [examples.md](examples.md) on mainnet or testnet.
 
 | Role | Has | Runs |
 | --- | --- | --- |
-| The owner | the organization's identity key; a borg home and a bsecret home around the same key; some coin | `borg` to manage the group; `bsecret vault create`, `put`, `rotate`, `retire` |
-| A member | its own identity key, which the group names; no coin | `bsecret get`, `list` |
+| The owner | the organization's root wallet; a borg home and a bsecret home that both use it; some coin | `borg` to manage the group; `bsecret vault create`, `put`, `rotate`, `retire` |
+| A member | its own identity key (in its wallet, or the home's own), which the group names; no coin | `bsecret get`, `list` |
 | An auditor | nothing but block headers and the vault's identifier; coin only to pay a priced question | `bsecret audit` |
 | A host operator | an overlay host with the bsecret module ([host.md](host.md)) | the host; `bsecret payee settle` for its payee |
 
@@ -150,12 +152,15 @@ machine with no coin, and [examples.md](examples.md) on mainnet or testnet.
 
 You need the governor, the borg organization whose group keys the vault
 (its hall and origin, config keys `hall` and `origin`), with the group
-created and this home's key a member of it: that is how the owner's
-tooling comes to hold each epoch's key. bsecret reads that key from
-borg's wrap each time it needs it, and keeps none on disk.
+created, this home's key a member of it, and a role holding
+`bsecret/release/*` bound to the group (`borg role define`, `borg bind`):
+membership is how the owner's tooling comes to hold each epoch's key, and
+the role is what lets the governor release each secret by name. bsecret
+reads the epoch key from borg's wrap each time it needs it, and keeps none
+on disk. [../QUICKSTART.md](../QUICKSTART.md) runs these borg steps.
 
 ```console
-$ bsecret init -borg ~/.borg          # a bsecret home around the same identity; prints the fund address
+$ bsecret -wallet wire:json+http://127.0.0.1:3321 init   # a home around the wallet's identity key; prints the fund address
 $ # send about 20,000 sat from your own wallet to that address
 $ bsecret fund -txid <txid>           # import that payment once mined; or:
 $ bsecret fund -beef payment.beef     # import it at once, from the BEEF your wallet handed over
@@ -163,19 +168,13 @@ $ bsecret crypt new ops               # or use a crypt your hosts already carry
 $ bsecret vault create engineering -name ops
 ```
 
-`init -borg` copies the identity file and nothing else. The two homes keep
-separate coin, state and locks, and bsecret never writes into the borg
-home.
-
-The organization's key is the root of everything: it writes every vault
-and opens every self wrap. To keep it out of the bsecret home, hold it in
-a BRC-100 wallet of its own, a hardware module or a remote signer reached
-on this machine, and make the home with `bsecret -wallet
-wire:http://127.0.0.1:<port> init` instead of `init -borg`: every
-signature and decryption is then asked of that wallet
-([usage.md](usage.md#the-identity-key-in-a-wallet-of-its-own) lists each
-call, for its permission policy). borg still reads the key from its own
-home, so keep that home with the wallet. Put the addresses in `~/.bsecret/config`
+The organization's root wallet is the root of everything: it writes every
+vault and opens every self wrap, and borg uses the same wallet. The key
+never enters either home: every signature and decryption is asked of the
+wallet ([usage.md](usage.md#the-identity-key-in-a-wallet-of-its-own) lists
+each call, for its permission policy). The two homes keep separate coin,
+state and locks, and bsecret never writes into the borg home. Put the
+`wallet` line and the addresses in `~/.bsecret/config`
 ([configuration.md](configuration.md) has examples): the crypt's hosts, the
 hall's hosts when they are others, and on a multicast plane the facade.
 
@@ -477,13 +476,22 @@ publishes it first.
 
 ## 13. A second machine
 
+A machine that only reads is a member: it makes a key of its own and
+enrolls (section 8), and no key is copied to it.
+
+A machine that writes as the owner needs the organization's key, which
+stays in its root wallet. The wallet answers on loopback, so the owner's
+home runs where that wallet runs. On a machine with a wallet that holds
+the same root key:
+
 ```console
-$ bsecret init -from identity.json    # the organization's key, carried by hand
+$ bsecret -wallet wire:json+http://127.0.0.1:3321 init
 $ bsecret fund -txid <...>
 $ bsecret sync
 ```
 
-`sync` rebuilds the home's record from the hosts: each vault's chain, the
+A home is used from one host at a time: move it, rather than run two, when
+you can ([usage.md](usage.md#one-host-at-a-time)). `sync` rebuilds the home's record from the hosts: each vault's chain, the
 current records, the names (through the owner's own wraps), the versions
 an interval vault's other home published and has not listed yet, and every
 commitment ever listed. If two homes change one vault, one of them loses

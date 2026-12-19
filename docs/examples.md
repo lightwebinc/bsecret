@@ -12,8 +12,8 @@ lines are abbreviated with `…`. The concepts are in
 | --- | --- |
 | reading a secret as a member | a home around your identity key and the crypt's hosts (and the hall's) |
 | auditing a vault | the hosts; no home and no coin with `audit -free` |
-| owning vaults | a borg organization (the governor) with a group your key is a member of, and about 20,000 sat in a wallet you control |
-| hosts | borg's host image with the bsecret module added, or the module on a reference overlay host ([host.md](host.md)) |
+| owning vaults | a borg organization (the governor) with a group your key is a member of and a role holding `bsecret/release/*` bound to it, a BRC-100 wallet holding your key, and about 20,000 sat |
+| hosts | the `overlay-engine` image with the borg and bsecret modules ([host.md](host.md)) |
 
 No node is needed. On mainnet and testnet bsecret reads headers,
 transactions, proofs and spends from WhatsOnChain and broadcasts through
@@ -57,8 +57,10 @@ settle      arcade:test
 $ mkdir -p ~/.bsecret && cat > ~/.bsecret/config <<'CONF'
 network    = main
 mode       = unicast
+wallet     = wire:json+http://127.0.0.1:3321
 hosts      = https://host-a.example.com,https://host-b.example.com
 hall       = example_qzxkvbmwtr
+origin     = <the organization's origin>
 CONF
 ```
 
@@ -69,18 +71,20 @@ the crypt's, add `hall_hosts`. With a node and a broadcaster of your own:
 
 ## 4. Create the home and fund it
 
-The governor already runs, with a group this machine's key is a member
-of; its hall and origin go in the config (`hall`, `origin`):
+The governor already runs, with a group whose members include the
+wallet's identity key and a role holding `bsecret/release/*` bound to the
+group ([QUICKSTART.md](../QUICKSTART.md) runs these steps); its hall and origin are in the
+config (`hall`, `origin`):
 
 ```console
-$ bsecret init -borg ~/.borg
-created /home/you/.bsecret around the identity in /home/you/.borg/identity.json
+$ bsecret init
+created /home/you/.bsecret around the identity key of the wallet at json+http://127.0.0.1:3321
 identity     02c6…9a1e
 fund address 1BnB…3xET (main)
 ```
 
-The fund address is bsecret's own: coin sent to the borg home does not
-count here. Send about 20,000 sat from your own wallet to it (on testnet
+The fund address is bsecret's own: coin in the wallet does not count
+here. Send about 20,000 sat from your own wallet to it (on testnet
 the address starts with `m` or `n`), then import the payment one of two
 ways.
 
@@ -157,8 +161,9 @@ Each `put` takes about a block and a minute and costs about 107 sat.
 
 ## 7. As a member: read a secret
 
-A member makes a home around its own borg home (`bsecret init -borg
-~/.borg`, no coin) and configures:
+A member makes a home around its own wallet (`bsecret -wallet
+wire:json+http://127.0.0.1:3321 init`, or a plain `bsecret init` for a key
+kept in the home; no coin) and configures:
 
 ```text
 network    = main
@@ -234,8 +239,11 @@ Anyone can run it; it needs no coin and signs nothing.
 
 ## 12. A second machine for the owner
 
+The organization's key stays in its root wallet, so a second machine
+makes a home around a wallet there that holds the same key:
+
 ```console
-$ bsecret init -from identity.json    # the organization's key, carried by hand
+$ bsecret -wallet wire:json+http://127.0.0.1:3321 init
 $ bsecret fund -txid <a payment you sent to this home's fund address>   # or fund -beef FILE
 $ bsecret sync
 ```

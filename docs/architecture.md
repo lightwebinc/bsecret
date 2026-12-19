@@ -10,7 +10,8 @@ is [spec.md](spec.md); what cannot change once published is
 flowchart LR
   subgraph owner["owner's machine"]
     BG["borg command"] --- BH[("borg home")]
-    BS["bsecret command"] --- SH[("bsecret home<br/>same identity key")]
+    BS["bsecret command"] --- SH[("bsecret home")]
+    BG & BS --- W["BRC-100 wallet<br/>the root key"]
   end
   subgraph hall["hosts of the hall"]
     HH["tm_borg_&lt;hall&gt;<br/>ls_borg"]
@@ -18,13 +19,13 @@ flowchart LR
   subgraph crypt["hosts of the crypt"]
     CH["tm_bsecret_&lt;crypt&gt;<br/>ls_bsecret"]
   end
-  BG -->|"group tokens, wraps"| HH
+  BG -->|"organization tokens, group records, wraps"| HH
   BS -->|"carriers, vault tokens, sweeps"| CH
-  BS -->|"the group's chain, the epoch key"| HH
+  BS -->|"the organization's chain, the epoch key"| HH
   M["member: bsecret get"] -->|lookups| CH
   M -->|"its wrap of the epoch key"| HH
   A["auditor: bsecret audit"] -->|"vault tokens"| CH
-  A -->|"group tokens"| HH
+  A -->|"the organization's chain"| HH
   BS -->|"settle"| BSV[("BSV blockchain")]
   BS -->|"chain"| N["chain view<br/>woc:main (default) or a node"]
   M & A & BS -->|headers| HS["header source"]
@@ -38,11 +39,11 @@ flowchart LR
 | Part | What it is | Where |
 | --- | --- | --- |
 | `bsecret` command | the owner's tooling, the member's reader and the auditor's check, one static binary; `serve` keeps a member's reader running and serves what it verified over HTTP | `cmd/bsecret` |
-| bsecret home | one identity's directory: key, coin pool, state. Made around a borg home's identity (`init -borg`) and sharing nothing else with it | `~/.bsecret` |
-| borg | the organization, its groups and their epoch keys | [borg](https://github.com/lightwebinc/borg) |
-| host module | the topic manager `tm_bsecret_<crypt>` and the lookup service `ls_bsecret`, loaded by a reference overlay host beside borg's module, or by a Go overlay host | `host/` (TypeScript), `module/` (Go), [host.md](host.md) |
+| bsecret home | one identity's directory: coin pool and state, and the key unless a BRC-100 wallet holds it. The owner's home uses the organization's root wallet, as borg does, and shares nothing else with the borg home | `~/.bsecret` |
+| borg | the organization (`[hall, origin]`, one chain), its groups, roles and their epoch keys; borg version 2 | [borg](https://github.com/lightwebinc/borg) |
+| host module | the topic manager `tm_bsecret_<crypt>` and the lookup service `ls_bsecret`, mounted by overlay-engine beside borg's module (the `overlay-engine` image); the TypeScript module is frozen and carries no borg version 2 reader | `module/` (Go), `host/` (TypeScript, frozen), [host.md](host.md) |
 | content store | optional: where a ciphertext over the inline bound is kept, a directory or an HTTP base URL | `content` |
-| header source, chain view, settlement leg | as for borg: WhatsOnChain and GorillaPool's public arcade by default on mainnet and testnet, or your own | `header_url`, `chain`, `settle` |
+| header source, chain view, settlement leg | WhatsOnChain and GorillaPool's public arcade by default on mainnet and testnet, or your own; borg's home names its own | `header_url`, `chain`, `settle` |
 | `devchain` | a local regtest chain for the sandbox and tests; nothing it mines is money | `cmd/devchain` |
 
 ## What lives on chain and what lives at the hosts

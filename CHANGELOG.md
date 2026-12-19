@@ -3,7 +3,7 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.12.1 - 2026-12-19
 
 ### Changed
 
@@ -17,9 +17,9 @@ until 1.0, a minor release may change the configuration.
   and refused to a stranger, a machine enrolled and the vault re-keyed to
   the group's new epoch. The quickstart no longer needs borg's images or
   the TypeScript host image.
-- bcommon at the devchain fix after v0.56.0 (asset headers carry their
-  fields, so borg's reader takes the devchain's best block) and devkit
-  v0.3.0; the host's vendored TypeScript library is v0.56.0.
+- bcommon v0.56.1 (the devchain's asset headers carry their fields, so
+  borg's reader takes the devchain's best block) and devkit v0.3.0, in Go
+  and in the host's vendored TypeScript library.
 
 ## 0.12.0 - 2026-12-19
 

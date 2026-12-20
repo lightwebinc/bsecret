@@ -40,9 +40,13 @@ services and no defaults.
 | --- | --- | --- |
 | `arcade_key` | none | bearer token for an arcade installation named in `settle` |
 | `asset` | none | a Teranode node's asset HTTP API base URL (`/api/v1/...`). The older spelling of `chain = asset:<URL>`, and still read as that; set one of the two, not both. Also the node coinbase is mined through on a regtest chain |
+| `bstore_access_key` | none | the access key a bstore gateway's operator configured, for a `bstore:` source in `content` |
+| `bstore_insecure` | `false` | `true` takes a bstore gateway over plain `http` on a host that is not loopback. Off, such a gateway is refused (`https`, or `http` to `localhost`, `127.0.0.0/8` or `::1`, is always taken); on, the ciphertext and the signed requests travel in the clear, and `doctor` warns |
+| `bstore_region` | `us-east-1` | the region the bstore gateway signs for, when its configuration names another |
+| `bstore_secret_file` | none | a file holding that access key's secret (16 to 256 characters). It is read when a `bstore:` source is used, and the secret is never printed. It must be a regular file (a symbolic link is refused) that its group and others can neither read nor write (`chmod 600`); otherwise it is refused, naming the path, and `doctor` warns |
 | `chain` | `woc:<network>` on `main` and `test`; none on `regtest` | the chain view: where raw transactions, proofs and spends are read ([chain views](#chain-views)). Its spend answers are a writer's evidence, and a reader's that a token is the latest |
 | `chain_tree_count` | `8` | outputs of a new chain tree, 1 to 32: a vault's first token carries its chain tree whole |
-| `content` | none | where a ciphertext over the inline bound is kept, comma separated: a directory (a writer stores into the first one; a reader reads from each) or an `http(s)` base URL a reader fetches `<base>/<hash>` from. A file is named by the lowercase hex of its SHA-256 |
+| `content` | none | where a ciphertext over the inline bound is kept, comma separated: a bstore bucket, `bstore:<gateway URL>/<bucket>`, the bucket beginning and ending with a letter or a digit (written and read through the gateway, signed with `bstore_access_key`); a directory; or an `http(s)` base URL a reader fetches `<base>/<hash>` from. A writer stores into the first bucket or directory; a reader tries each in order. A ciphertext is named by the lowercase hex of its SHA-256, and a reader holds what any source serves to the record's hash and length |
 | `crypt` | none | the crypt identifier a command uses; an owner whose vaults are all in one crypt uses it |
 | `delay` | `60s` | the propagation delay: a mined token or sweep is published this long after its block is in this home's headers, so the hosts' headers have it too (spec section 8.3); `0s` to `10m` |
 | `facade` | none | mode `plane`: the overlay host a publisher submits to, from which the plane delivers to every subscribed host. Refused in mode `unicast` |
@@ -283,8 +287,14 @@ crypt        = example_hmqzvtkwrx
 hall         = example_hall_vkqzmtrwxp
 mode         = unicast
 hosts        = https://host-a.example.com,https://host-b.example.com
-content      = /srv/bsecret/content
+content      = bstore:https://gateway.example.com/example_secrets_hmqzvtkwrx
+bstore_access_key  = AKEXAMPLE
+bstore_secret_file = /home/owner/.bsecret/bstore-secret
 ```
+
+The bucket is the owner's bstore bucket. The gateway's identity must be one
+of its writers, so that the owner anchors what the gateway puts (bstore
+docs/s3.md, "Authentication").
 
 On a multicast plane, `mode = plane` and `facade = https://host-a.example.com`.
 With a node and an arcade of your own, and the broadcaster's live fee
@@ -306,7 +316,9 @@ crypt        = example_hmqzvtkwrx
 org          = 02c6047f9441ed7d6d3045406e95c07cd85c778e4b8cef3ca7abac09b95c709ee5
 vault        = ops
 hosts        = https://host-a.example.com,https://host-b.example.com
-content      = https://content.example.com
+content      = bstore:https://gateway.example.com/example_secrets_hmqzvtkwrx
+bstore_access_key  = AKMEMBER
+bstore_secret_file = /home/member/.bsecret/bstore-secret
 paid_host    = https://terms.host-a.example.com
 ```
 

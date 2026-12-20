@@ -220,3 +220,33 @@ func TestWalletURLs(t *testing.T) {
 		}
 	}
 }
+
+func TestParseBstore(t *testing.T) {
+	ep, b, err := ParseBstore("bstore:https://gw.example:8443/example_secrets_hmqzvtkwrx/")
+	if err != nil || ep != "https://gw.example:8443" || b != "example-secrets-hmqzvtkwrx" {
+		t.Fatalf("%s %s %v", ep, b, err)
+	}
+	for _, bad := range []string{"bstore:", "bstore:ftp://h/b", "bstore:https://h", "bstore:https://h/", "bstore:https://h/a/b",
+		"bstore:https://u:p@h/b", "bstore:https://h/b?x=1", "bstore:https://h/B", "bstore:https://h/b%2Fc",
+		"bstore:https://h/.", "bstore:https://h/..", "bstore:https://h/-b", "bstore:https://h/b-", "bstore:https://h/_b", "bstore:https://h/b."} {
+		if _, _, err := ParseBstore(bad); err == nil {
+			t.Errorf("%q taken", bad)
+		}
+	}
+	if _, err := Defaults().Apply(map[string]string{"content": "/srv/c,bstore:https://h"}); err == nil {
+		t.Error("a content list with a bad bstore source taken")
+	}
+	c, err := Defaults().Apply(map[string]string{"content": "bstore:https://h/b", "bstore_access_key": "AK", "bstore_secret_file": "/run/s", "bstore_region": "eu-1"})
+	if err != nil || c.BstoreAccessKey != "AK" || c.BstoreSecretFile != "/run/s" || c.BstoreRegion != "eu-1" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if c.BstoreInsecure {
+		t.Error("bstore_insecure on by default")
+	}
+	if c, err = Defaults().Apply(map[string]string{"bstore_insecure": "true"}); err != nil || !c.BstoreInsecure {
+		t.Errorf("bstore_insecure = true: %v %v", c.BstoreInsecure, err)
+	}
+	if _, err = Defaults().Apply(map[string]string{"bstore_insecure": "yes"}); err == nil {
+		t.Error("bstore_insecure = yes taken")
+	}
+}

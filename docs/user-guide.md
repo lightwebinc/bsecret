@@ -279,11 +279,15 @@ the node cannot be asked, the command says so and the next one asks again.
 `bsecret doctor` lists whatever is still owed.
 
 A secret larger than about 16 KB of ciphertext does not ride in its
-record. `put` writes its ciphertext to the directory named by `content`,
-in a file named by its hash, and prints the `uhrp://` address to serve it
-under; readers name a directory or a URL where they can fetch it in their
-own `content`. The record's hash check tells a reader when a store served
-the wrong bytes.
+record. Name a bstore bucket in `content`
+(`bstore:https://gateway.example.com/<bucket>`) with your gateway access
+key (`bstore_access_key`, and `bstore_secret_file` for its secret). `put`
+then writes the ciphertext to the bucket under its hash, and bstore's
+storage providers keep it. Readers name the same bucket, through a gateway
+they can use, in their own `content`. A directory still works: `put`
+writes the file there and prints the `uhrp://` address to serve it under.
+Either way, the record's hash check tells a reader when a store served the
+wrong bytes.
 
 ## 8. Giving someone access
 

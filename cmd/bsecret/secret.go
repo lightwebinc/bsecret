@@ -10,12 +10,14 @@ import (
 	"io"
 	"os"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/lightwebinc/bcommon/termsafe"
 	"github.com/lightwebinc/borg/enforce"
 	"github.com/lightwebinc/borg/reader"
 
+	"github.com/lightwebinc/bsecret/internal/config"
 	"github.com/lightwebinc/bsecret/internal/engine"
 	"github.com/lightwebinc/bsecret/internal/secrec"
 	"github.com/lightwebinc/bsecret/internal/state"
@@ -201,7 +203,11 @@ func cmdPut(ctx context.Context, g *global, args []string) error {
 		}
 		_, _ = fmt.Fprintf(g.stdout, "secret  %s version %d label %s epoch %d: carrier %s (%s)\n", m.Name, m.Record.Version, m.Record.Label, m.Record.Epoch, m.Txid, what)
 		if m.Stored != "" {
-			_, _ = fmt.Fprintf(g.stdout, "stored  %s (%d bytes of ciphertext; serve it under %s)\n", m.Stored, m.Record.Length, secrec.Locator(m.Record.Hash))
+			if strings.HasPrefix(m.Stored, config.BstorePrefix) {
+				_, _ = fmt.Fprintf(g.stdout, "stored  %s (%d bytes of ciphertext, in bstore)\n", m.Stored, m.Record.Length)
+			} else {
+				_, _ = fmt.Fprintf(g.stdout, "stored  %s (%d bytes of ciphertext; serve it under %s)\n", m.Stored, m.Record.Length, secrec.Locator(m.Record.Hash))
+			}
 		}
 	}
 	if err != nil {

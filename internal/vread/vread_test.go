@@ -6,11 +6,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lightwebinc/bcommon/hostset"
@@ -64,15 +66,15 @@ func TestStore(t *testing.T) {
 	ct := []byte("ciphertext bytes, public")
 	hash := sha256.Sum256(ct)
 	ctx := context.Background()
-	if _, err := (&Store{}).Put(ct); err == nil {
+	if _, err := (&Store{}).Put(context.Background(), ct); err == nil {
 		t.Fatal("a store with no directory took a ciphertext")
 	}
 	s := &Store{Sources: []string{dir}, Max: 1 << 20}
-	p, err := s.Put(ct)
+	p, err := s.Put(context.Background(), ct)
 	if err != nil || filepath.Base(p) != hex.EncodeToString(hash[:]) {
 		t.Fatalf("Put: %s %v", p, err)
 	}
-	if again, err := s.Put(ct); err != nil || again != p {
+	if again, err := s.Put(context.Background(), ct); err != nil || again != p {
 		t.Fatalf("a second Put: %s %v", again, err)
 	}
 	got, err := s.Get(ctx, hash, uint64(len(ct)))
@@ -404,5 +406,113 @@ func TestAFailedReadNamesItsCulprit(t *testing.T) {
 	r.Wrap, _ = secrec.WrapToEpoch(sym, cid, k, nil)
 	if _, err := readValue(ctx, &r, ct, none); !errors.As(err, &f) || f.Label != "undecryptable" || contains(err.Error(), "the owner") {
 		t.Errorf("a reader with no key of the epoch: %v", err)
+	}
+}
+
+// A bstore bucket: written and read through the gateway under the hash;
+// bytes it substitutes are passed over for the next source; no access key,
+// no request.
+func TestStoreBstore(t *testing.T) {
+	ctx := context.Background()
+	ct := []byte("a ciphertext kept in bstore")
+	hash := sha256.Sum256(ct)
+	objects := map[string][]byte{}
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests++
+		switch r.Method {
+		case http.MethodPut:
+			b := make([]byte, r.ContentLength)
+			_, _ = io.ReadFull(r.Body, b)
+			objects[r.URL.Path] = b
+		case http.MethodGet:
+			b, ok := objects[r.URL.Path]
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write(b)
+		}
+	}))
+	defer srv.Close()
+	src := "bstore:" + srv.URL + "/a_bucket"
+	if _, err := (&Store{Sources: []string{src}}).Put(ctx, ct); err == nil || requests != 0 {
+		t.Fatalf("a put with no access key: %v, %d request(s)", err, requests)
+	}
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("an-example-secret-0001\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	auth := BstoreAuth{AccessKey: "AK", SecretFile: secret}
+	dir := t.TempDir()
+	s := &Store{Sources: []string{srv.URL, src, dir}, Max: 1 << 20, Bstore: auth}
+	if s.Target() != src || s.Dir() != dir {
+		t.Fatalf("target %q dir %q", s.Target(), s.Dir())
+	}
+	p, err := s.Put(ctx, ct)
+	name := hex.EncodeToString(hash[:])
+	if err != nil || p != src+"/"+name || !bytes.Equal(objects["/a-bucket/"+name], ct) {
+		t.Fatalf("Put: %s %v", p, err)
+	}
+	if got, err := s.Get(ctx, hash, uint64(len(ct))); err != nil || !bytes.Equal(got, ct) {
+		t.Fatalf("Get: %q %v", got, err)
+	}
+	// Substituted in the bucket: the directory after it serves the bytes.
+	objects["/a-bucket/"+name] = []byte("other bytes of the same length!!")[:len(ct)]
+	if err := os.WriteFile(filepath.Join(dir, name), ct, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.Get(ctx, hash, uint64(len(ct))); err != nil || !bytes.Equal(got, ct) {
+		t.Fatalf("Get past a substituting bucket: %q %v", got, err)
+	}
+}
+
+// TestReadSecretFile refuses a symbolic link and a file its group or others
+// may read or write, naming the path and never the content.
+func TestReadSecretFile(t *testing.T) {
+	d := t.TempDir()
+	const value = "an-example-secret-0002"
+	good := filepath.Join(d, "good")
+	if err := os.WriteFile(good, []byte(value+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadSecretFile(good); err != nil || got != value {
+		t.Fatalf("a 0600 file: %v", err)
+	}
+	open := filepath.Join(d, "open")
+	if err := os.WriteFile(open, []byte(value), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(d, "link")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{open, link, d, filepath.Join(d, "missing")} {
+		_, err := ReadSecretFile(p)
+		if err == nil || !strings.Contains(err.Error(), p) && !strings.Contains(err.Error(), filepath.Base(p)) || strings.Contains(err.Error(), value) {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
+// TestStoreBstoreRefusesPlainHTTPElsewhere: a gateway over plain http on a
+// host that is not loopback is refused unless Insecure, before any request.
+func TestStoreBstoreRefusesPlainHTTPElsewhere(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("an-example-secret-0003"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	auth := BstoreAuth{AccessKey: "AK", SecretFile: secret}
+	s := &Store{Sources: []string{"bstore:http://gw.example/a_bucket"}, Bstore: auth}
+	if _, err := s.Put(context.Background(), []byte("x")); err == nil || !strings.Contains(err.Error(), "plain http") {
+		t.Fatalf("plain http elsewhere: %v", err)
+	}
+	auth.Insecure = true
+	s = &Store{Sources: []string{"bstore:http://gw.example/a_bucket"}, Bstore: auth}
+	if _, _, err := s.bstore(s.Sources[0]); err != nil {
+		t.Fatalf("allowed: %v", err)
 	}
 }

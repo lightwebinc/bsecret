@@ -48,11 +48,15 @@ block headers with nobody's cooperation.
   every signature, derivation and decryption asked of a BRC-100 wallet
   over the wallet wire, so the key can live in a hardware module or a
   remote signer rather than a file in the home.
+- Large secrets in bstore (`content = bstore:<gateway>/<bucket>`): a
+  ciphertext over the inline bound is written to a bstore bucket through
+  its gateway under its hash, where bstore's providers hold and prove it,
+  and read back through any gateway that serves the bucket. A directory
+  served under its `uhrp://` address still works.
 
 ## Next
 
-1. **Large secrets through bstore**, in place of a local directory and a
-   `uhrp://` address.
+Nothing is scheduled. Ideas are listed below.
 
 ## Later, and areas of exploration
 

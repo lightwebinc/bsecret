@@ -3,7 +3,37 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.14.0 - 2026-12-20
+
+### Added
+
+- Large secrets in bstore (ruling O31; roadmap "Next" item 1). A `content`
+  source may be a bstore bucket, `bstore:<gateway URL>/<bucket>`. A writer
+  puts a ciphertext over the inline bound there under the lowercase hex of
+  its SHA-256, and a reader gets it back through the gateway and holds it to
+  the record's hash and length, as it does for every source. Requests are
+  signed by bcommon's new `bstoreclient` (AWS Signature Version 4) with the
+  new keys `bstore_access_key`, `bstore_secret_file` (read when used, never
+  printed; a regular file open to nobody else, `chmod 600`, or refused),
+  `bstore_region` and `bstore_insecure` (plain `http` to a gateway that is
+  not loopback is refused unless it is `true`). No redirect is followed.
+  `doctor` reports the access key and warns on a secret file open to
+  others and on plain `http`. Records are unchanged: the hash and length, no locator (docs/frozen.md).
+  Directories and `http(s)` sources work as before.
+- The TypeScript module's scenario tests, ported to the Go module
+  (`module/scenario_test.go`) over a Go test minter
+  (`internal/testmint`, the twin of `host/src/testmint.ts`): pages of 64
+  tokens and 16 carriers, the bound of 8 tokens at one seq, retention's
+  floors and the sticky dropped winner, and a reorganization's two
+  branches.
+
+### Changed
+
+- `Store.Put` takes a context, and a writer stores into the first bucket or
+  directory in `content`. With neither, `put` of a large secret says "no
+  content target is configured" (was "no content directory").
+- Pins bcommon v0.59.0 (was v0.56.1), the first release with
+  `bstoreclient`.
 
 ### Fixed
 
@@ -12,15 +42,6 @@ until 1.0, a minor release may change the configuration.
   `module.Build` is read from the host binary's build information. Before,
   it stayed `unversioned` unless the host set it, which overlay-engine did
   for its other modules and not for bsecret.
-
-### Added
-
-- The TypeScript module's scenario tests, ported to the Go module
-  (`module/scenario_test.go`) over a Go test minter
-  (`internal/testmint`, the twin of `host/src/testmint.ts`): pages of 64
-  tokens and 16 carriers, the bound of 8 tokens at one seq, retention's
-  floors and the sticky dropped winner, and a reorganization's two
-  branches.
 
 ### Removed
 

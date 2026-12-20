@@ -448,11 +448,16 @@ stops in between, the command names the payment: import it with `fund
 sent, so a token no host would admit is never mined.
 
 **Large secrets.** A ciphertext of up to 16384 bytes rides in the record.
-A larger one is written to the first directory in `content`, in a file
-named by its hash, and the record names it by that hash: `put` prints the
-path and the `uhrp://` locator to serve it under (BRC-26). A reader finds
-it in its own `content` sources, a directory or a base URL, within
-`max_fetch`.
+A larger one goes to the first bstore bucket or directory in `content`,
+under its hash, and the record names it by that hash alone (no locator).
+In a bstore bucket (`bstore:<gateway>/<bucket>`), `put` writes it through
+the gateway with the access key `bstore_access_key` and
+`bstore_secret_file` name, and prints the object (`stored bstore:...`).
+bstore's providers then hold and prove it. In a directory, `put` prints
+the file's path and the `uhrp://` locator to serve it under (BRC-26). A
+reader finds it in its own `content` sources (a bstore bucket through any
+gateway that serves it, a directory or a base URL), within `max_fetch`,
+and holds what it gets to the record's hash and length.
 
 **Interval vaults.** In a vault created with `-anchor interval`, `put
 -defer` publishes a version and lists nothing: a reader takes it by its

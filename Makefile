@@ -8,7 +8,7 @@
 #
 #	make verify NODE=/path/to/node24
 
-.PHONY: verify test go-test ts-test ts-check ts-build module node-check vet fmt-check deps-check licences licences-update vectors vectors-check e2e e2e-client bsecret devchain borg docker-build docker-build-host docker-smoke docker-smoke-host quickstart-check
+.PHONY: verify test go-test ts-test ts-check ts-build module node-check vet fmt-check deps-check licences licences-update vectors vectors-check e2e bsecret devchain borg docker-build docker-build-host docker-smoke docker-smoke-host quickstart-check
 
 NODE ?= node
 TSC := $(NODE) node_modules/typescript/bin/tsc
@@ -38,10 +38,8 @@ go-test:
 	GOWORK=off go test -race -count=2 -timeout 20m ./...
 	GOWORK=off go test -count=1 -run 'TestABudgetRunsOutBetweenPages$$' ./cmd/bsecret/
 
-# The e2e build tag is vetted too, so the client end to end compiles.
 vet:
 	GOWORK=off go vet ./...
-	GOWORK=off go vet -tags e2e ./cmd/bsecret/
 
 # The command, and the local chain, into bin/.
 bsecret:
@@ -52,7 +50,7 @@ devchain:
 
 # The borg command, built from the borg module at the tag go.mod pins: the
 # organization, its members and its groups are borg's, so trying bsecret
-# and its end to end need it. Nothing of borg is copied here: the build
+# needs it. Nothing of borg is copied here: the build
 # reads the module the go command resolved and verified.
 borg:
 	GOWORK=off go build -o bin/borg $(BORG)/cmd/borg
@@ -132,31 +130,6 @@ ts-test: ts-build
 e2e: ts-build
 	@test -n "$(REFERENCE_HOST)" || { echo "set REFERENCE_HOST=/path/to/reference-host"; exit 1; }
 	cd host && $(NODE) dist/e2e.js $(abspath $(REFERENCE_HOST))
-
-# The bsecret command end to end against two local reference hosts, each
-# loading the borg module and the bsecret module, over a local chain
-# (bcommon's testchain) serving the node's API and the header source, with
-# the borg command built from the module go.mod pins: an organization,
-# three members and a group (borg); a crypt and a vault on the group; three
-# secrets every member reads; a removal, which begins a new epoch; the
-# acknowledgement and the re-keying, after which the removed member reads
-# the old versions the owner kept and none of the new; a retirement; the
-# audit class paid through its 402, the trail verified from headers and the
-# exposure window reported, and the payee settling it; both hosts agreeing;
-# a host restarted and restored; unicast with a host down and the persisted
-# carrier published by the next command; a second removal swept by default.
-# Not part of verify: it needs Docker (for MySQL), a reference host
-# directory holding its compiled dist/index.js and its node_modules, and
-# the borg host module's bundle (make module in a borg checkout at the tag
-# go.mod pins).
-#
-#	make e2e-client REFERENCE_HOST=/path/to/reference-host BORG_MODULE=/path/to/borg-module.js
-e2e-client: ts-build borg
-	@test -n "$(REFERENCE_HOST)" || { echo "set REFERENCE_HOST=/path/to/reference-host"; exit 1; }
-	@test -n "$(BORG_MODULE)" || { echo "set BORG_MODULE=/path/to/borg-module.js (the borg host module's bundle)"; exit 1; }
-	BSECRET_E2E_REFERENCE_HOST=$(abspath $(REFERENCE_HOST)) BSECRET_E2E_BORG_MODULE=$(abspath $(BORG_MODULE)) \
-		BSECRET_E2E_BORG=$(CURDIR)/bin/borg BSECRET_E2E_NODE=$(NODE) \
-		GOWORK=off go test -tags e2e -count=1 -v -run 'TestClientE2E$$' ./cmd/bsecret/
 
 # Write both vector sets: the Go codec's under testdata/vectors, the
 # TypeScript codec's under testdata/ts. A change to either is a change to

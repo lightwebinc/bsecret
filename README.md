@@ -131,8 +131,6 @@ $ make bsecret          # the command, bin/bsecret
 $ make module           # the frozen TypeScript host module, host/bundle/bsecret-module.js
 $ make vectors          # regenerate the golden vectors, both languages
 $ make e2e REFERENCE_HOST=/path/to/host   # the module on a local reference overlay host
-$ make e2e-client REFERENCE_HOST=/path/to/host BORG_MODULE=/path/to/borg-module.js
-                        # the command and borg's, against two local hosts loading both modules
 $ make docker-build     # the command's and the local chain's images
 $ make quickstart-check # QUICKSTART.md, run as written
 ```

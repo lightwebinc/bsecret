@@ -53,14 +53,27 @@ func buildVersion() string {
 }
 
 // depVersion is the bsecret dependency's path and version, or
-// "unversioned" when it is not among deps or carries no version.
+// "unversioned" when it is not among deps or carries no version. A
+// replaced module is marked "(replaced)": a replacement by a directory
+// carries no version of its own (none, or "(devel)"), so the version shown
+// is the one go.mod requires, which the directory need not be; a
+// replacement by another module shows that module's version. When this
+// module is the binary's main module (its own tests), it is not among
+// deps, and Build is "unversioned".
 func depVersion(deps []*debug.Module) string {
 	for _, d := range deps {
 		if d.Path != modulePath {
 			continue
 		}
-		if d.Replace != nil && d.Replace.Version != "" && d.Replace.Version != "(devel)" {
-			return d.Path + " " + d.Replace.Version
+		if d.Replace != nil {
+			v := d.Replace.Version
+			if v == "" || v == "(devel)" {
+				v = d.Version
+			}
+			if v == "" || v == "(devel)" {
+				return "unversioned"
+			}
+			return d.Path + " " + v + " (replaced)"
 		}
 		if d.Version != "" && d.Version != "(devel)" {
 			return d.Path + " " + d.Version

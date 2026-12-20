@@ -128,6 +128,16 @@ func cmdDoctor(ctx context.Context, g *global, args []string) error {
 	}
 	if len(g.cfg.Content) > 0 {
 		_, _ = fmt.Fprintf(out, "content     %s (a reader fetches at most %d bytes)\n", strings.Join(g.cfg.Content, ", "), g.cfg.MaxFetch)
+		for _, src := range g.cfg.Content {
+			if strings.HasPrefix(src, config.BstorePrefix) {
+				if g.cfg.BstoreAccessKey == "" || g.cfg.BstoreSecretFile == "" {
+					_, _ = fmt.Fprintln(out, "bstore      NOT USABLE: a bstore source needs bstore_access_key and bstore_secret_file")
+				} else {
+					_, _ = fmt.Fprintf(out, "bstore      access key %s, secret in %s\n", g.cfg.BstoreAccessKey, g.cfg.BstoreSecretFile)
+				}
+				break
+			}
+		}
 	} else {
 		_, _ = fmt.Fprintf(out, "content     not configured: a secret over the inline bound of %d bytes of ciphertext can be neither written nor read\n", secrec.MaxInline)
 	}

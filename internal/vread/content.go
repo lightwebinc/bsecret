@@ -11,20 +11,34 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+
+	"github.com/lightwebinc/bcommon/bstoreclient"
+
+	"github.com/lightwebinc/bsecret/internal/config"
 )
 
 // Store is where ciphertexts that are not carried in their records are
-// kept (docs/spec.md section 5.4): directories and http(s) base URLs, each
-// holding a ciphertext in a file named by the lowercase hex of its SHA-256.
-// The owner publishes a directory under BRC-26, where its locator is the
-// uhrp:// form of the same hash; this is the reader's and the writer's end
-// of it and speaks no advertisement protocol.
+// kept (docs/spec.md section 5.4): bstore buckets, directories and http(s)
+// base URLs, each holding a ciphertext under the lowercase hex of its
+// SHA-256. A bstore bucket (bstore:<gateway URL>/<bucket>) is read and
+// written through the gateway, by bcommon's bstoreclient: the object's key
+// is the hash, and bstore's providers hold and prove the bytes. A
+// directory is the owner's to serve, under BRC-26, where its locator is
+// the uhrp:// form of the same hash. Whatever a source serves is held to
+// the record's hash and length.
 type Store struct {
-	// Sources are directories and http(s) base URLs, tried in order.
+	// Sources are bstore buckets, directories and http(s) base URLs, tried
+	// in order.
 	Sources []string
 	// Max is the most bytes a reader fetches for one ciphertext.
 	Max  int
 	HTTP *http.Client
+	// Bstore is the access key the bstore sources are signed with.
+	Bstore BstoreAuth
+
+	mu      sync.Mutex
+	clients map[string]*bstoreclient.Client
 
 	// wrong is, by hash, the source whose bytes Get returned although they
 	// are not the ciphertext asked for.
@@ -41,12 +55,39 @@ func (s *Store) Served(hash [32]byte) string {
 	return s.wrong[hash]
 }
 
+// BstoreAuth is an access key of a bstore gateway: the key, the file that
+// holds its secret, and the region the gateway signs for (us-east-1 if
+// empty). The secret is read from the file when a bstore source is first
+// used, and is never printed.
+type BstoreAuth struct {
+	AccessKey  string
+	SecretFile string
+	Region     string
+}
+
+// maxSecretFile bounds the secret file's read; a gateway's secret is at
+// most 256 characters.
+const maxSecretFile = 4096
+
 func isURL(s string) bool {
 	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
 }
 
-// Dir is the first directory among the sources: where a writer stores.
+func isBstore(s string) bool { return strings.HasPrefix(s, config.BstorePrefix) }
+
+// Dir is the first directory among the sources.
 func (s *Store) Dir() string {
+	for _, src := range s.Sources {
+		if !isURL(src) && !isBstore(src) {
+			return src
+		}
+	}
+	return ""
+}
+
+// Target is where a writer stores: the first source that is a bstore
+// bucket or a directory, or "".
+func (s *Store) Target() string {
 	for _, src := range s.Sources {
 		if !isURL(src) {
 			return src
@@ -55,13 +96,63 @@ func (s *Store) Dir() string {
 	return ""
 }
 
-// Put writes a ciphertext into the first directory source, named by its
-// hash, and returns the file's path. A file that exists holds the same
-// bytes, so it is left.
-func (s *Store) Put(ct []byte) (string, error) {
-	dir := s.Dir()
+// bstore is the client and bucket of a bstore source, its client made once
+// per gateway.
+func (s *Store) bstore(src string) (*bstoreclient.Client, string, error) {
+	endpoint, bucket, err := config.ParseBstore(src)
+	if err != nil {
+		return nil, "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c, ok := s.clients[endpoint]; ok {
+		return c, bucket, nil
+	}
+	if s.Bstore.AccessKey == "" || s.Bstore.SecretFile == "" {
+		return nil, "", errors.New("a bstore content source needs an access key (config keys bstore_access_key and bstore_secret_file)")
+	}
+	f, err := os.Open(s.Bstore.SecretFile)
+	if err != nil {
+		return nil, "", fmt.Errorf("bstore_secret_file: %w", err)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxSecretFile))
+	_ = f.Close()
+	if err != nil {
+		return nil, "", fmt.Errorf("bstore_secret_file: %w", err)
+	}
+	c, err := bstoreclient.New(bstoreclient.Config{Endpoint: endpoint, Region: s.Bstore.Region,
+		AccessKey: s.Bstore.AccessKey, SecretKey: strings.TrimSpace(string(b)), HTTP: s.HTTP})
+	if err != nil {
+		return nil, "", err
+	}
+	if s.clients == nil {
+		s.clients = map[string]*bstoreclient.Client{}
+	}
+	s.clients[endpoint] = c
+	return c, bucket, nil
+}
+
+// Put stores a ciphertext in the first bstore bucket or directory among
+// the sources, under its hash, and returns where: the bucket's object
+// (bstore:<gateway>/<bucket>/<hash>) or the file's path. A file that
+// exists holds the same bytes, so it is left; a bstore put of the same
+// bytes under the same key is the same object.
+func (s *Store) Put(ctx context.Context, ct []byte) (string, error) {
+	dir := s.Target()
 	if dir == "" {
-		return "", errors.New("no content directory configured (config key content): a ciphertext too large to be carried is written there, for the owner to serve by its hash")
+		return "", errors.New("no content target configured (config key content): a ciphertext too large to be carried is written to a bstore bucket or a directory there")
+	}
+	if isBstore(dir) {
+		c, bucket, err := s.bstore(dir)
+		if err != nil {
+			return "", err
+		}
+		h := sha256.Sum256(ct)
+		key := hex.EncodeToString(h[:])
+		if err := c.Put(ctx, bucket, key, ct, "application/octet-stream"); err != nil {
+			return "", err
+		}
+		return strings.TrimRight(dir, "/") + "/" + key, nil
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil { //nolint:gosec // ciphertext is public
 		return "", err
@@ -116,9 +207,12 @@ func (s *Store) Get(ctx context.Context, hash [32]byte, length uint64) ([]byte, 
 	for _, src := range s.Sources {
 		var b []byte
 		var err error
-		if isURL(src) {
+		switch {
+		case isBstore(src):
+			b, err = s.fetchBstore(ctx, src, name, length)
+		case isURL(src):
 			b, err = s.fetch(ctx, strings.TrimRight(src, "/")+"/"+name, length)
-		} else {
+		default:
 			b, err = readBounded(filepath.Join(src, name), length)
 		}
 		if err != nil {
@@ -140,6 +234,16 @@ func (s *Store) Get(ctx context.Context, hash [32]byte, length uint64) ([]byte, 
 		return wrong, nil
 	}
 	return nil, fmt.Errorf("%w: %v", ErrUnavailable, last)
+}
+
+// fetchBstore reads the object name from a bstore source, bounded by
+// length: an object over it is not read.
+func (s *Store) fetchBstore(ctx context.Context, src, name string, length uint64) ([]byte, error) {
+	c, bucket, err := s.bstore(src)
+	if err != nil {
+		return nil, err
+	}
+	return c.Get(ctx, bucket, name, int64(length)) //nolint:gosec // bounded by the record bound, far below 2^63
 }
 
 func readBounded(path string, length uint64) ([]byte, error) {

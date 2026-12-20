@@ -3,6 +3,27 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Added
+
+- Large secrets in bstore (ruling O31; roadmap "Next" item 1). A `content`
+  source may be a bstore bucket, `bstore:<gateway URL>/<bucket>`. A writer
+  puts a ciphertext over the inline bound there under the lowercase hex of
+  its SHA-256, and a reader gets it back through the gateway and holds it to
+  the record's hash and length, as it does for every source. Requests are
+  signed by bcommon's new `bstoreclient` (AWS Signature Version 4) with the
+  new keys `bstore_access_key`, `bstore_secret_file` (read when used, never
+  printed) and `bstore_region`. `doctor` reports the access key. Records
+  are unchanged: the hash and length, no locator (docs/frozen.md).
+  Directories and `http(s)` sources work as before.
+
+### Changed
+
+- `Store.Put` takes a context, and a writer stores into the first bucket or
+  directory in `content`. With neither, `put` of a large secret says "no
+  content target is configured" (was "no content directory").
+
 ## 0.13.0 - 2026-12-19
 
 ### Changed

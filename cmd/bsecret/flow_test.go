@@ -445,7 +445,7 @@ func TestLargeSecretByHash(t *testing.T) {
 	h.want(h.run("alice", "", "get", "blob/archive"), exitIncomplete, "no content source holds the ciphertext")
 	// With no content directory a large secret cannot be written.
 	delete(h.env, "BSECRET_CONTENT")
-	h.want(h.run("org", big, "put", "blob/other"), exitUsage, "no content directory is configured")
+	h.want(h.run("org", big, "put", "blob/other"), exitUsage, "no content target is configured")
 	// A same-value re-keying of a large secret needs its ciphertext too,
 	// and a rotation that cannot read it is not begun: nothing is built
 	// for any secret, and the readiness check says so before the removal.

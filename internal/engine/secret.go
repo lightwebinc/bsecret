@@ -185,9 +185,9 @@ func (e *Engine) mint(ctx context.Context, w *Writer, it Item, epoch secrec.Epoc
 	m := &Minted{Name: it.Name, Record: rec, Entry: secrec.Entry{ID: id, Version: rec.Version, ContentID: cid, Commitment: rec.Commitment}}
 	if rec.Inline == nil {
 		if e.Legs.Content == nil {
-			return nil, errors.New("the ciphertext is over the inline bound of 16384 bytes and no content directory is configured (config key content)")
+			return nil, errors.New("the ciphertext is over the inline bound of 16384 bytes and no content target is configured (config key content: a bstore bucket or a directory)")
 		}
-		if m.Stored, err = e.Legs.Content.Put(ct); err != nil {
+		if m.Stored, err = e.Legs.Content.Put(ctx, ct); err != nil {
 			return nil, err
 		}
 	} else if e.Legs.Facade != nil && len(it.Value) > limits.InlineValueWarn {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strings"
 	"sync"
@@ -34,8 +35,52 @@ const (
 	TickEvery  = 30 * time.Second
 )
 
-// Build is the version the host logs; a binary sets it.
-var Build = "unversioned"
+// Build is the version the host logs ("bsecret module mounted ...
+// build="): the bsecret module version the binary carries, read from its
+// build information, so every host that links the module reports it
+// without stamping it. A binary may still set it; a test binary, which
+// builds the module as its main module, keeps "unversioned".
+var Build = buildVersion()
+
+// modulePath is this module's path, as a host's build information lists it.
+const modulePath = "github.com/lightwebinc/bsecret"
+
+func buildVersion() string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		return depVersion(bi.Deps)
+	}
+	return "unversioned"
+}
+
+// depVersion is the bsecret dependency's path and version, or
+// "unversioned" when it is not among deps or carries no version. A
+// replaced module is marked "(replaced)": a replacement by a directory
+// carries no version of its own (none, or "(devel)"), so the version shown
+// is the one go.mod requires, which the directory need not be; a
+// replacement by another module shows that module's version. When this
+// module is the binary's main module (its own tests), it is not among
+// deps, and Build is "unversioned".
+func depVersion(deps []*debug.Module) string {
+	for _, d := range deps {
+		if d.Path != modulePath {
+			continue
+		}
+		if d.Replace != nil {
+			v := d.Replace.Version
+			if v == "" || v == "(devel)" {
+				v = d.Version
+			}
+			if v == "" || v == "(devel)" {
+				return "unversioned"
+			}
+			return d.Path + " " + v + " (replaced)"
+		}
+		if d.Version != "" && d.Version != "(devel)" {
+			return d.Path + " " + d.Version
+		}
+	}
+	return "unversioned"
+}
 
 // groupReader, when set, is the private gate's reader in place of the one
 // Mount builds from the configuration: a test's governor lives on a chain of

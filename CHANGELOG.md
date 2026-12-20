@@ -3,6 +3,35 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
+## Unreleased
+
+### Fixed
+
+- The module reports its own version when a host mounts it
+  (`bsecret module mounted ... build=github.com/lightwebinc/bsecret vX.Y.Z`):
+  `module.Build` is read from the host binary's build information. Before,
+  it stayed `unversioned` unless the host set it, which overlay-engine did
+  for its other modules and not for bsecret.
+
+### Added
+
+- The TypeScript module's scenario tests, ported to the Go module
+  (`module/scenario_test.go`) over a Go test minter
+  (`internal/testmint`, the twin of `host/src/testmint.ts`): pages of 64
+  tokens and 16 carriers, the bound of 8 tokens at one seq, retention's
+  floors and the sticky dropped winner, and a reorganization's two
+  branches.
+
+### Removed
+
+- The borg version 1 client end to end (`cmd/bsecret/e2e_test.go`,
+  `make e2e-client`). It drove `init -borg` and the TypeScript reference
+  host, neither of which exists any more. The version 2 flow on the
+  overlay-engine image is `scripts/quickstart-check.sh`, which CI runs on
+  every change; the command's other steps (removal and re-keying, the paid
+  audit and the payee, unicast with a host down, a second home) are the
+  in-process flow tests in `cmd/bsecret`.
+
 ## 0.13.0 - 2026-12-19
 
 ### Changed

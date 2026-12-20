@@ -101,4 +101,22 @@ func TestLargeSecretInBstore(t *testing.T) {
 	if r.stdout != "" {
 		t.Fatal("a substituted ciphertext was opened")
 	}
+	// A secret file open to others is refused, and doctor says so.
+	if err := os.Chmod(secretFile, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d = h.must("org", "doctor")
+	if !strings.Contains(d.stdout, "bstore      WARNING: bstore_secret_file "+secretFile+" is open to its group or others") {
+		t.Fatalf("doctor on a 0644 secret file:\n%s", d.stdout)
+	}
+	h.want(h.run("org", big+"x", "put", "blob/other"), exitUsage, "chmod 600")
+	// A gateway over plain http on a host that is not loopback.
+	h.env["BSECRET_CONTENT"] = "bstore:http://gw.example/example_secrets_hmqzvtkwrx"
+	if d = h.must("org", "doctor"); !strings.Contains(d.stdout, "NOT USABLE: http://gw.example is plain http") {
+		t.Fatalf("doctor on plain http:\n%s", d.stdout)
+	}
+	h.env["BSECRET_BSTORE_INSECURE"] = "true"
+	if d = h.must("org", "doctor"); !strings.Contains(d.stdout, "WARNING: http://gw.example is plain http (bstore_insecure = true)") {
+		t.Fatalf("doctor on allowed plain http:\n%s", d.stdout)
+	}
 }

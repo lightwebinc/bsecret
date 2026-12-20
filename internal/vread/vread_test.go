@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/lightwebinc/bcommon/hostset"
@@ -463,5 +464,55 @@ func TestStoreBstore(t *testing.T) {
 	}
 	if got, err := s.Get(ctx, hash, uint64(len(ct))); err != nil || !bytes.Equal(got, ct) {
 		t.Fatalf("Get past a substituting bucket: %q %v", got, err)
+	}
+}
+
+// TestReadSecretFile refuses a symbolic link and a file its group or others
+// may read or write, naming the path and never the content.
+func TestReadSecretFile(t *testing.T) {
+	d := t.TempDir()
+	const value = "an-example-secret-0002"
+	good := filepath.Join(d, "good")
+	if err := os.WriteFile(good, []byte(value+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := ReadSecretFile(good); err != nil || got != value {
+		t.Fatalf("a 0600 file: %v", err)
+	}
+	open := filepath.Join(d, "open")
+	if err := os.WriteFile(open, []byte(value), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(open, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(d, "link")
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{open, link, d, filepath.Join(d, "missing")} {
+		_, err := ReadSecretFile(p)
+		if err == nil || !strings.Contains(err.Error(), p) && !strings.Contains(err.Error(), filepath.Base(p)) || strings.Contains(err.Error(), value) {
+			t.Errorf("%s: %v", p, err)
+		}
+	}
+}
+
+// TestStoreBstoreRefusesPlainHTTPElsewhere: a gateway over plain http on a
+// host that is not loopback is refused unless Insecure, before any request.
+func TestStoreBstoreRefusesPlainHTTPElsewhere(t *testing.T) {
+	secret := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(secret, []byte("an-example-secret-0003"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	auth := BstoreAuth{AccessKey: "AK", SecretFile: secret}
+	s := &Store{Sources: []string{"bstore:http://gw.example/a_bucket"}, Bstore: auth}
+	if _, err := s.Put(context.Background(), []byte("x")); err == nil || !strings.Contains(err.Error(), "plain http") {
+		t.Fatalf("plain http elsewhere: %v", err)
+	}
+	auth.Insecure = true
+	s = &Store{Sources: []string{"bstore:http://gw.example/a_bucket"}, Bstore: auth}
+	if _, _, err := s.bstore(s.Sources[0]); err != nil {
+		t.Fatalf("allowed: %v", err)
 	}
 }

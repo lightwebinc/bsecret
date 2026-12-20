@@ -14,7 +14,11 @@ until 1.0, a minor release may change the configuration.
   the record's hash and length, as it does for every source. Requests are
   signed by bcommon's new `bstoreclient` (AWS Signature Version 4) with the
   new keys `bstore_access_key`, `bstore_secret_file` (read when used, never
-  printed) and `bstore_region`. `doctor` reports the access key. Records
+  printed; a regular file open to nobody else, `chmod 600`, or refused),
+  `bstore_region` and `bstore_insecure` (plain `http` to a gateway that is
+  not loopback is refused unless it is `true`). No redirect is followed.
+  `doctor` reports the access key and warns on a secret file open to
+  others and on plain `http`. Records
   are unchanged: the hash and length, no locator (docs/frozen.md).
   Directories and `http(s)` sources work as before.
 

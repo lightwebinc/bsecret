@@ -485,7 +485,7 @@ func (g *global) content() *vread.Store {
 		hc = &http.Client{Timeout: g.cfg.Timeout}
 	}
 	return &vread.Store{Sources: g.cfg.Content, Max: g.cfg.MaxFetch, HTTP: hc,
-		Bstore: vread.BstoreAuth{AccessKey: g.cfg.BstoreAccessKey, SecretFile: g.cfg.BstoreSecretFile, Region: g.cfg.BstoreRegion}}
+		Bstore: vread.BstoreAuth{AccessKey: g.cfg.BstoreAccessKey, SecretFile: g.cfg.BstoreSecretFile, Region: g.cfg.BstoreRegion, Insecure: g.cfg.BstoreInsecure}}
 }
 
 // parseKey reads an identity key from 66 lowercase hex digits.

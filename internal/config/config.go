@@ -68,6 +68,10 @@ type Config struct {
 	BstoreAccessKey  string
 	BstoreRegion     string
 	BstoreSecretFile string
+	// BstoreInsecure takes a bstore gateway over plain http on a host that
+	// is not loopback (bstore_insecure = true); off, such a gateway is
+	// refused.
+	BstoreInsecure bool
 	// Crypt is the crypt identifier <name>_<suffix> a command uses when it
 	// names none.
 	Crypt string
@@ -238,7 +242,7 @@ func Defaults() Config {
 // Keys is the file grammar's key list, in lexicographic order. A key not in
 // it is an error: a misspelt key that was silently ignored would leave a
 // setting at its default with no sign that the file was ever read.
-var Keys = []string{"arcade_key", "asset", "bstore_access_key", "bstore_region", "bstore_secret_file", "chain", "chain_tree_count", "content", "crypt", "delay", "facade", "fee_dust",
+var Keys = []string{"arcade_key", "asset", "bstore_access_key", "bstore_insecure", "bstore_region", "bstore_secret_file", "chain", "chain_tree_count", "content", "crypt", "delay", "facade", "fee_dust",
 	"fee_floor", "fee_max_rate", "fee_max_tx", "fee_min_rate", "fee_policy_urls", "fee_rate", "fee_source", "freshness",
 	"fund_unmined", "hall", "hall_hosts", "header_token", "header_url", "home", "host_id", "hosts", "lookup_auth", "max_fetch", "mode", "network",
 	"object_bound", "org", "origin", "originator", "paid_host", "quorum", "rpc", "rpc_pass", "rpc_user", "settle", "timeout",
@@ -397,10 +401,14 @@ func ParseBstore(src string) (endpoint, bucket string, err error) {
 	if b == "" || strings.Contains(b, "/") {
 		return "", "", fmt.Errorf("%q names no bucket, or more than one path segment: bstore:<gateway URL>/<bucket>", src)
 	}
+	alnum := func(c byte) bool { return 'a' <= c && c <= 'z' || '0' <= c && c <= '9' }
 	for _, r := range b {
 		if !strings.ContainsRune("abcdefghijklmnopqrstuvwxyz0123456789-_.", r) {
 			return "", "", fmt.Errorf("%q: the bucket %q is not a bucket name", src, b)
 		}
+	}
+	if !alnum(b[0]) || !alnum(b[len(b)-1]) {
+		return "", "", fmt.Errorf("%q: the bucket %q does not begin and end with a letter or a digit", src, b)
 	}
 	return u.Scheme + "://" + u.Host, strings.ReplaceAll(b, "_", "-"), nil
 }
@@ -435,6 +443,11 @@ func (c Config) Apply(vals map[string]string) (Config, error) {
 			c.ChainTreeCount, err = positiveInt(k, v, 1, limits.MaxChainTreeCount, "a vault's first token carries its chain tree whole")
 		case "bstore_access_key":
 			c.BstoreAccessKey = v
+		case "bstore_insecure":
+			if v != "true" && v != "false" {
+				return c, fmt.Errorf("config: bstore_insecure must be true or false, got %q", v)
+			}
+			c.BstoreInsecure = v == "true"
 		case "bstore_region":
 			c.BstoreRegion = v
 		case "bstore_secret_file":

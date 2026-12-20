@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 
+	"github.com/lightwebinc/bcommon/bstoreclient"
 	"github.com/lightwebinc/bcommon/nodeapi"
 
 	"github.com/lightwebinc/borg/hostclient"
@@ -129,11 +131,28 @@ func cmdDoctor(ctx context.Context, g *global, args []string) error {
 	if len(g.cfg.Content) > 0 {
 		_, _ = fmt.Fprintf(out, "content     %s (a reader fetches at most %d bytes)\n", strings.Join(g.cfg.Content, ", "), g.cfg.MaxFetch)
 		for _, src := range g.cfg.Content {
+			if !strings.HasPrefix(src, config.BstorePrefix) {
+				continue
+			}
+			if endpoint, _, err := config.ParseBstore(src); err == nil {
+				if u, err := url.Parse(endpoint); err == nil && u.Scheme == "http" && !bstoreclient.Loopback(u.Hostname()) {
+					if g.cfg.BstoreInsecure {
+						_, _ = fmt.Fprintf(out, "bstore      WARNING: %s is plain http (bstore_insecure = true): ciphertext and signed requests travel in the clear\n", endpoint)
+					} else {
+						_, _ = fmt.Fprintf(out, "bstore      NOT USABLE: %s is plain http to a host that is not loopback; use https, or set bstore_insecure = true\n", endpoint)
+					}
+				}
+			}
+		}
+		for _, src := range g.cfg.Content {
 			if strings.HasPrefix(src, config.BstorePrefix) {
 				if g.cfg.BstoreAccessKey == "" || g.cfg.BstoreSecretFile == "" {
 					_, _ = fmt.Fprintln(out, "bstore      NOT USABLE: a bstore source needs bstore_access_key and bstore_secret_file")
 				} else {
 					_, _ = fmt.Fprintf(out, "bstore      access key %s, secret in %s\n", g.cfg.BstoreAccessKey, g.cfg.BstoreSecretFile)
+					if _, err := vread.ReadSecretFile(g.cfg.BstoreSecretFile); err != nil {
+						_, _ = fmt.Fprintf(out, "bstore      WARNING: %v\n", err)
+					}
 				}
 				break
 			}

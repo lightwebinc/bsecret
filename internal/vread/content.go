@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/lightwebinc/bcommon/bstoreclient"
 
@@ -63,6 +64,42 @@ type BstoreAuth struct {
 	AccessKey  string
 	SecretFile string
 	Region     string
+	// Insecure takes plain http to a gateway that is not loopback.
+	Insecure bool
+}
+
+// ReadSecretFile reads a bstore secret file, refusing one that is not a
+// regular file (a symbolic link included) or that its group or others may
+// read or write: a secret anyone else on the machine can read, or swap, is
+// no secret. Every refusal names the path, never the content.
+func ReadSecretFile(path string) (string, error) {
+	li, err := os.Lstat(path)
+	if err != nil {
+		return "", fmt.Errorf("bstore_secret_file: %w", err)
+	}
+	if !li.Mode().IsRegular() {
+		return "", fmt.Errorf("bstore_secret_file %s is not a regular file (a symbolic link is refused): name the file itself", path)
+	}
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0) //nolint:gosec // the configured secret file
+	if err != nil {
+		return "", fmt.Errorf("bstore_secret_file: %w", err)
+	}
+	defer func() { _ = f.Close() }()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", fmt.Errorf("bstore_secret_file: %w", err)
+	}
+	if !fi.Mode().IsRegular() || !os.SameFile(li, fi) {
+		return "", fmt.Errorf("bstore_secret_file %s changed while it was opened", path)
+	}
+	if fi.Mode().Perm()&0o077 != 0 {
+		return "", fmt.Errorf("bstore_secret_file %s is open to its group or others (mode %04o): chmod 600 %s", path, fi.Mode().Perm(), path)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxSecretFile))
+	if err != nil {
+		return "", fmt.Errorf("bstore_secret_file: %w", err)
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 // maxSecretFile bounds the secret file's read; a gateway's secret is at
@@ -111,17 +148,12 @@ func (s *Store) bstore(src string) (*bstoreclient.Client, string, error) {
 	if s.Bstore.AccessKey == "" || s.Bstore.SecretFile == "" {
 		return nil, "", errors.New("a bstore content source needs an access key (config keys bstore_access_key and bstore_secret_file)")
 	}
-	f, err := os.Open(s.Bstore.SecretFile)
+	secret, err := ReadSecretFile(s.Bstore.SecretFile)
 	if err != nil {
-		return nil, "", fmt.Errorf("bstore_secret_file: %w", err)
+		return nil, "", err
 	}
-	b, err := io.ReadAll(io.LimitReader(f, maxSecretFile))
-	_ = f.Close()
-	if err != nil {
-		return nil, "", fmt.Errorf("bstore_secret_file: %w", err)
-	}
-	c, err := bstoreclient.New(bstoreclient.Config{Endpoint: endpoint, Region: s.Bstore.Region,
-		AccessKey: s.Bstore.AccessKey, SecretKey: strings.TrimSpace(string(b)), HTTP: s.HTTP})
+	c, err := bstoreclient.New(bstoreclient.Config{Endpoint: endpoint, Region: s.Bstore.Region, AllowInsecure: s.Bstore.Insecure,
+		AccessKey: s.Bstore.AccessKey, SecretKey: bstoreclient.NewSecret(secret), HTTP: s.HTTP})
 	if err != nil {
 		return nil, "", err
 	}

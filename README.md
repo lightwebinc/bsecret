@@ -17,6 +17,8 @@ the key is wrapped to the members of a group's current epoch; and when the
 group removes a member, the vault must re-key everything it holds before it
 does anything else.
 
+![An owner's encrypted secrets are held as ciphertext by overlay hosts, opened by a group's members and audited from block headers](docs/figures/vault.svg)
+
 > **The host.** The overlay host we run is [overlay-engine](https://github.com/lightwebinc/overlay-engine), the Go overlay host: it mounts this repository's Go module, `module/`, written to bcommon's `module` contract, when `OVERLAY_MODULES` names `bsecret` ([docs/host.md](docs/host.md#the-go-module)). The TypeScript host module under `host/` and the `bsecret-host` image, which runs it on the TypeScript reference host, are frozen: bug fixes only, and new behavior goes to the Go module.
 
 ## How it works

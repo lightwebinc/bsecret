@@ -236,6 +236,7 @@ headers     woc:main tip 970084
 | `get` | `-show` | off | write the value to standard output although it is a terminal |
 | `get` | `-version N` | the latest | read this version, as history |
 | `get` | `-strict` | off | refuse an exposed value, a vault not settled, or a state that may be stale; an unanchored value is not refused (see `serve -refuse`) |
+| `list` | `-name NAME` | none | a member: a secret to release and list by name; repeatable |
 | `enroll request` | `-label L` | none | a name for the machine the owner sees; a claim |
 | `enroll request` | `-group G`, `-hall H` | the vault's group | join a group by its identifier, when no vault is named |
 | `enroll request` | `-out FILE` | none | also write the request to this file |
@@ -251,6 +252,8 @@ headers     woc:main tip 970084
 | `serve` | `-refuse LIST` | `exposed,unsettled,stale` | what is not served: `exposed`, `unsettled`, `stale`, `unanchored`, `incomplete`, or `none` |
 | `serve` | `-token-file FILE` | none | the token every request but `/healthz` must carry |
 | `serve` | `-vault V` | `vault` | a vault to serve, by identifier or display name; repeatable |
+| `serve` | `-name NAME` | none | a member: a secret to release and serve from the start, besides those this home was released before; repeatable |
+| `serve` | `-serve-stale` | off | a member serves a value whose walk did not show it current (by default a member refuses it) |
 | `serve` | `-once` | off | walk once, print the status and exit |
 | `due` | `-within DUR` | `720h` | list values that stop being usable within this long |
 | `audit` | `-free` | off | read the trail through the free class, paying nothing |

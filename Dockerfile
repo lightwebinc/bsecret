@@ -8,11 +8,13 @@
 # The builder is pinned by digest at go.mod's Go release line (1.27), so
 # scanning sees the standard library that ships.
 #
-# No ENV defaults are baked in. The hosts, the header source, the node and
-# the settlement leg are addresses of somebody's deployment and have no
-# default anywhere: a default would send an organization's records, or a
-# member's questions, to a server nobody configured. Pass them as
-# BSECRET_<KEY> variables or in a config file (docs/usage.md).
+# No ENV defaults are baked in. The overlay hosts and the content sources
+# are addresses of somebody's deployment and have no default anywhere: a
+# default would send an organization's records, or a member's questions,
+# to a server nobody configured. The header source, the chain view and the
+# broadcaster take the command's own defaults on main and test. Pass
+# settings as BSECRET_<KEY> variables or in a config file
+# (docs/configuration.md).
 #
 # The command keeps an identity's state (key, coin pool, state file) under
 # $BSECRET_HOME, ~/.bsecret by default, which is /home/nonroot/.bsecret

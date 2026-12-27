@@ -124,7 +124,7 @@ machine with no coin, and [examples.md](examples.md) on mainnet or testnet.
 
 | Word | Meaning |
 | --- | --- |
-| home | a directory holding one identity: its key, its coin and its state. Secret: the owner's key opens everything it wrote |
+| home | a directory holding one identity: its key (unless a BRC-100 wallet holds it), its coin and its state. Secret: the owner's key opens everything it wrote |
 | organization, governor | a borg organization, named `[hall, origin]`, whose root is a BRC-100 wallet; it runs the groups and its policy decides each release. A vault names its governor |
 | owner | the identity key that writes a vault: in practice the organization's root wallet, a member of the vault's group |
 | group, epoch | borg's: a line of group records the organization's chain commits, naming the members, and one generation of the group's key; every removal begins an epoch |
@@ -508,7 +508,8 @@ the race for the next token; it says so, and `sync` catches it up.
 The free questions answer everything a member needs, and a home with no
 coin cannot ask a priced one. A host may price the bulk questions: the whole trail of a vault (`audit`) and every version of
 one secret it still holds (`history`). `bsecret terms` prints what a host
-charges. A priced question is paid from the home's coin through the host's
+charges. A priced question is paid from the home's coin (or, when the
+home's key is in a wallet of its own, by that wallet) through the host's
 402: one payment a page, at most `-max-sats` a page (1000 unless you say
 otherwise) and, for an audit, at most `-budget` in all (16000). A budget
 that cannot pay the next page stops the command; what it paid for the

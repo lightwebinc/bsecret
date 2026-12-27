@@ -80,6 +80,5 @@ machine enrolled. Open:
 
 - The TypeScript host refuses private crypts: it has no borg version 2
   reader. The Go module reads each governor through borg's reader.
-- The end-to-end reference host test is still version 1.
-- `serve` decrypts a value before its release check, because the value's
-  name is inside the payload.
+- The end-to-end reference host test (`make e2e`, the TypeScript module)
+  is still version 1.

@@ -2,8 +2,9 @@
 
 `bsecret` keeps an organization's secrets on overlay hosts
 ([spec.md](spec.md)), and reads them as a member of the group a vault is
-keyed to, or audits a vault as anyone. The owner's home holds the
-organization's identity key: it creates vaults on borg groups, writes each
+keyed to, or audits a vault as anyone. The owner's home is made around the
+organization's root key, which a BRC-100 wallet holds: it creates vaults
+on borg groups, writes each
 version of a secret under a content key of its own, wrapped to the group's
 current epoch, and, when the group removes a member, acknowledges the new
 epoch and re-keys everything the vault held. A member's home reads a
@@ -321,10 +322,7 @@ by hand.
 
 `payee settle` still needs an embedded wallet: it takes payments into the
 home's own pool (a payee's key is the host's, and the host holds it as a
-file anyway). And
-borg reads the organization's key from its own home: a key held only by a
-wallet needs borg to sign through one too, so until it does, keep the borg
-home with the wallet, offline between borg commands.
+file anyway).
 
 ## A funding tree a run left
 
@@ -724,6 +722,13 @@ identifier or display name; the default is the configured vault. `-once`
 walks once, prints the status as JSON and exits 0 when every secret was
 read and none is refused, else 3.
 
+A member's server opens nothing the governor has not released: it serves
+the names this home was released before, each `-name NAME` (repeatable)
+from the start, and a name a request asks for, each after its release; a
+denied request is answered 403. It also refuses a value its last walk did
+not show current, whatever `-refuse` says, since a revoke may lie behind
+a failed walk; `-serve-stale` turns that off.
+
 Metrics, each labeled by `vault` (its identifier):
 `bsecret_serve_vault_usable`, `bsecret_serve_vault_settled`,
 `bsecret_serve_vault_latest`, `bsecret_serve_vault_seq`,
@@ -847,7 +852,9 @@ A host may price the `history` and `audit` classes (spec section 10.3).
 host's terms route (`paid_host`, or `-at`) over BRC-104; the host answers
 402 with its price, and the question is asked again with a BRC-29 payment
 from this home's pool (BRC-105) as output 0, which the host records and its
-payee settles. One payment buys one page, and one question is paid for
+payee settles. A home whose key is in a wallet of its own pays through
+that wallet instead
+([above](#the-identity-key-in-a-wallet-of-its-own)). One payment buys one page, and one question is paid for
 once: a host that asks again is refused. A host may hold the payment
 until it is accepted before it answers; in testing a paid audit took
 about a minute. A payment is recorded in the home

@@ -42,7 +42,7 @@ flowchart LR
 | bsecret home | one identity's directory: coin pool and state, and the key unless a BRC-100 wallet holds it. The owner's home uses the organization's root wallet, as borg does, and shares nothing else with the borg home | `~/.bsecret` |
 | borg | the organization (`[hall, origin]`, one chain), its groups, roles and their epoch keys; borg version 2 | [borg](https://github.com/lightwebinc/borg) |
 | host module | the topic manager `tm_bsecret_<crypt>` and the lookup service `ls_bsecret`, mounted by overlay-engine beside borg's module (the `overlay-engine` image); the TypeScript module is frozen and carries no borg version 2 reader | `module/` (Go), `host/` (TypeScript, frozen), [host.md](host.md) |
-| content store | optional: where a ciphertext over the inline bound is kept, a directory or an HTTP base URL | `content` |
+| content store | optional: where a ciphertext over the inline bound is kept: a bstore bucket, a directory or an HTTP base URL | `content` |
 | header source, chain view, settlement leg | WhatsOnChain and GorillaPool's public arcade by default on mainnet and testnet, or your own; borg's home names its own | `header_url`, `chain`, `settle` |
 | `devchain` | a local regtest chain for the sandbox and tests; nothing it mines is money | `cmd/devchain` |
 

@@ -3,12 +3,14 @@
 All notable changes. Versions follow [semantic versioning](https://semver.org);
 until 1.0, a minor release may change the configuration.
 
-## Unreleased
+## 0.14.1 - 2027-01-02
 
 ### Changed
 
 - Pins bcommon v0.69.0 (was v0.59.0) and borg v0.17.0 (was v0.15.0), the
   latest releases of both.
+- Dependency, toolchain and CI updates, and documentation brought current
+  with the code.
 
 ## 0.14.0 - 2026-12-20
 
